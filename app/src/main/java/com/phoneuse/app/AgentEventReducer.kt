@@ -20,7 +20,7 @@ fun reduce(state: AgentUiState, event: AgentEvent): AgentUiState = when (event) 
     is AgentEvent.Log -> withLine(state, event.text)
     is AgentEvent.Usage -> state
     is AgentEvent.Card -> state
-    is AgentEvent.Searching -> withLine(state, tr("Web search", "웹 검색") + (event.queries.firstOrNull()?.let { ": $it" } ?: ""))
+    is AgentEvent.Searching -> withLine(state, tr("Web search", "웹 검색") + (event.call.queries.firstOrNull()?.let { ": $it" } ?: ""))
     is AgentEvent.Sources -> state
     is AgentEvent.Remembered -> withLine(state, tr("Remembered: ${event.memory.text}", "기억: ${event.memory.text}"))
     is AgentEvent.Forgot -> withLine(state, tr("Forgot: ${event.memory.text}", "기억 지움: ${event.memory.text}"))

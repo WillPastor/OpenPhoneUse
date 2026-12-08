@@ -65,14 +65,11 @@ sealed interface AgentEvent {
     /** A result card from show_card; it belongs to this run's reply. */
     data class Card(val card: CardSpec) : AgentEvent
 
-    /**
-     * The model ran one hosted web search; [queries] may be empty (e.g. it opened a page). [id] is the
-     * response item id when known; count searches by it.
-     */
-    data class Searching(val queries: List<String>, val id: String? = null) : AgentEvent
+    /** A streamed hosted search, identified by the provider's call ID when available. */
+    data class Searching(val call: WebSearchCall) : AgentEvent
 
-    /** Web sources a turn's text cites, sent right after that turn's text; they belong to this run's reply. */
-    data class Sources(val sources: List<Citation>) : AgentEvent
+    /** The accepted turn's answer citations and completed search records. */
+    data class Sources(val sources: List<Citation>, val searches: List<WebSearchCall> = emptyList()) : AgentEvent
 
     /** remember saved a memory; the reply shows it with an undo button. */
     data class Remembered(val memory: MemoryRef) : AgentEvent
@@ -346,6 +343,7 @@ class AgentLoop(
                     // Too long for the model after all: cut down to the last couple of steps and try once more.
                     if (overflowRetried || !compact(MIN_KEEP_STEPS)) throw Fail(ModelRetry.message(e.error))
                     overflowRetried = true
+                    emit(AgentEvent.TextReset)
                     continue
                 }
                 if (next != null) {
@@ -388,9 +386,9 @@ class AgentLoop(
                     ),
                 )
             }
-            if (turn.citations.isNotEmpty()) {
+            if (turn.citations.isNotEmpty() || turn.searches.isNotEmpty()) {
                 executor.markThirdParty()
-                emit(AgentEvent.Sources(turn.citations))
+                emit(AgentEvent.Sources(turn.citations, turn.searches))
             }
 
             stepStarts += input.size
@@ -634,7 +632,7 @@ class AgentLoop(
                         // Search results are text the user did not write (see ToolExecutor.markThirdParty).
                         executor.markThirdParty()
                         streamed.set(true)
-                        events.trySend(AgentEvent.Searching(it.queries, it.id))
+                        events.trySend(AgentEvent.Searching(it))
                     },
                     onRetry = { if (streamed.getAndSet(false)) events.trySend(AgentEvent.TextReset) },
                 )

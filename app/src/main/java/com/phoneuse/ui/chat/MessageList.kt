@@ -72,8 +72,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.phoneuse.cards.CardAction
-import com.phoneuse.cards.ResultsCard
-import com.phoneuse.cards.SourceLink
 import com.phoneuse.chat.ChatMessage
 import com.phoneuse.chat.ForgottenMemory
 import com.phoneuse.chat.MemoryRef
@@ -83,6 +81,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import com.phoneuse.chat.MessageRole
+import com.phoneuse.chat.ReplyExtras
 import com.phoneuse.chat.StepLog
 import com.phoneuse.notify.NotifyText
 import com.phoneuse.ui.cards.ResultCard
@@ -119,7 +118,7 @@ fun MessageList(
     state: LazyListState,
     modifier: Modifier = Modifier,
     onCardPrompt: (String) -> Unit = {},
-    liveSearches: Int = 0,
+    liveWebSearch: ReplyExtras = ReplyExtras.NONE,
     /** Ids of the memories that still exist (null until known); a "기억했어요" line whose memory is gone shows as undone. */
     memoryIds: Set<Long>? = null,
     onForgetMemory: (Long) -> Unit = {},
@@ -150,7 +149,11 @@ fun MessageList(
                     // The runner may clear its live rows before the database publishes the saved reply.
                     val panelState = rememberSaveableStateHolder()
                     if (steps.isNotEmpty()) panelState.SaveableStateProvider("steps") { StepsPanel(steps, live = m == null) }
-                    if (m == null) LiveAnswer(streaming, liveSearches)
+                    val searches = m?.extras ?: liveWebSearch
+                    if (searches.webSearches > 0 || searches.sources.isNotEmpty() || searches.searchDetails.isNotEmpty()) {
+                        panelState.SaveableStateProvider("web-search") { WebSearchPanel(searches, onCardAction) }
+                    }
+                    if (m == null) LiveAnswer(streaming)
                     else AssistantMessage(m, onCardAction, memoryIds, onForgetMemory, onOpenMemory, memoryTexts, onRestoreMemory, paneCardKey, superseded)
                 }
             }
@@ -278,7 +281,6 @@ private fun AssistantMessage(
             onCardAction(action)
         }
     }
-    if (m.extras.webSearches > 0) SearchLine(m.extras.webSearches)
     // Board ChatMemory: the memories this answer drew on, then what it saved, both above the answer.
     if (m.extras.usedMemories.isNotEmpty()) UsedMemoryChips(m.extras.usedMemories, onOpenMemory)
     for (r in m.extras.remembered) RememberedLine(r, kept = memoryIds?.contains(r.id) ?: true, onUndo = { onForgetMemory(r.id) })
@@ -303,8 +305,6 @@ private fun AssistantMessage(
         val action = if (com.phoneuse.cards.CardStaleness.promptsAllowed(superseded, m.id, i)) onCardAction else olderCardAction
         if (key != paneCardKey) ResultCard(card, action, Modifier.padding(top = 4.dp), stateKey = key)
     }
-    // A results card lists the sources itself (board Search); otherwise they go under the answer.
-    if (m.sources.isNotEmpty() && m.cards.none { it is ResultsCard }) SourcesLine(m.sources, onCardAction)
     m.extras.notice?.takeIf { it.isNotBlank() }?.let { NoticeLine(it) }
 }
 
@@ -418,41 +418,6 @@ private fun ForgottenLine(memory: ForgottenMemory, restored: Boolean, onRestore:
     }
 }
 
-/** Board Search: "웹 n곳 확인" above the answer. */
-@Composable
-private fun SearchLine(count: Int) {
-    Row(
-        Modifier.semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(PuIcons.Search, null, tint = pu.textSub, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(tr("Checked $count site${if (count == 1) "" else "s"}", "웹 ${count}곳 확인"), fontSize = 12.5.sp, color = pu.textSub)
-    }
-}
-
-/** "출처 · A · B" under an answer; each source opens its page. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SourcesLine(sources: List<SourceLink>, onCardAction: (CardAction) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(tr("Sources", "출처"), fontSize = 12.5.sp, color = pu.textSub, modifier = Modifier.padding(vertical = 4.dp))
-        for (s in sources) {
-            Text(
-                "· ${s.title}",
-                Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(role = Role.Button, onClickLabel = tr("Open source", "출처 열기")) { onCardAction(CardAction.OpenUrl(s.url)) }
-                    .padding(vertical = 4.dp, horizontal = 2.dp),
-                fontSize = 12.5.sp,
-                color = pu.textSub,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
 /** A one-line note stored with a reply by an earlier version (fast mode was turned off near the usage limit). */
 @Composable
 private fun NoticeLine(text: String) {
@@ -561,8 +526,7 @@ private fun StepLine(step: StepLog) {
 
 /** Streamed content below the live step panel. */
 @Composable
-private fun LiveAnswer(streaming: String, searches: Int) {
-    if (searches > 0) SearchLine(searches)
+private fun LiveAnswer(streaming: String) {
     if (streaming.isNotBlank()) MarkdownText(Markdown.withoutOpenLink(streaming), Modifier.fillMaxWidth(), color = pu.text2)
     ThinkingDots()
 }

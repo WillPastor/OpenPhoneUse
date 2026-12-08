@@ -1,5 +1,6 @@
 package com.phoneuse.model
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -8,13 +9,15 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Request building and response parsing; the SDK's HTTP layer is not exercised (no network in tests). */
+/** Request building, response parsing and the SDK's streaming path against a local server. */
 class ClaudeClientTest {
     private val client = ClaudeClient(ClaudeClient.build("test-key", "http://127.0.0.1:1/"), ModelOptions("claude-opus-5-5", fast = false, effort = "medium"))
     private val tool = ToolSpec("tap", "Tap a node", buildJsonObject { put("type", "object") })
@@ -104,5 +107,67 @@ class ClaudeClientTest {
         )
         assertTrue(turn.calls.isEmpty())
         assertTrue(turn.text!!.isNotEmpty())
+    }
+
+    @Test fun searchResultsBelongToTheirToolUseEvenWhenReturnedAfterAnotherSearch() {
+        val blocks = Json.parseToJsonElement("""[
+            {"type":"server_tool_use","id":"one","name":"web_search","input":{"query":"first query"}},
+            {"type":"server_tool_use","id":"two","name":"web_search","input":{"query":"second query"}},
+            {"type":"web_search_tool_result","tool_use_id":"two","content":{"type":"web_search_tool_result_error"}},
+            {"type":"web_search_tool_result","tool_use_id":"other","content":[{"type":"web_search_result","url":"https://unrelated.example/"}]},
+            {"type":"web_search_tool_result","tool_use_id":"one","content":[
+                {"type":"web_search_result","url":"https://a.example/x","title":"Page"},
+                {"type":"web_search_result","url":"https://a.example/x","title":"Duplicate"},
+                {"type":"web_search_result","url":"file:///unsafe"}]},
+            {"type":"text","text":"Answer","citations":[{"type":"web_search_result_location","url":"https://unattributed.example/"}]}
+        ]""").jsonArray
+        assertEquals(listOf(
+            WebSearchCall("one", listOf("first query"), listOf(Citation("Page", "https://a.example/x"))),
+            WebSearchCall("two", listOf("second query")),
+        ), client.webSearches(blocks))
+    }
+
+    @Test fun aPausedSearchKeepsItsResultsAndTheResumedAnswersCitations() = runBlocking {
+        val page = Citation("Museum hours", "https://museum.example/hours")
+        val other = Citation("Visit the museum", "https://museum.example/visit")
+        val search = WebSearchCall("srvtoolu_1", listOf("museum hours"))
+        MockWebServer().use { server ->
+            server.enqueue(stream("pause_turn",
+                """{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}}}""",
+                """{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"museum hours\"}"}}""",
+                """{"type":"content_block_stop","index":0}""",
+                """{"type":"content_block_start","index":1,"content_block":{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"${page.url}","title":"${page.title}","encrypted_content":"opaque1"},{"type":"web_search_result","url":"${other.url}","title":"${other.title}","encrypted_content":"opaque2"}]}}""",
+                """{"type":"content_block_stop","index":1}""",
+            ))
+            server.enqueue(stream("end_turn",
+                """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
+                """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Open today."}}""",
+                """{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"web_search_result_location","url":"${page.url}","title":"${page.title}","cited_text":"Open today","encrypted_index":"opaque"}}}""",
+                """{"type":"content_block_stop","index":0}""",
+            ))
+            val sdk = ClaudeClient.build("test-key", server.url("/").toString())
+            try {
+                val streamed = mutableListOf<WebSearchCall>()
+                val client = ClaudeClient(sdk, ModelOptions("claude-opus-5-5", false, "medium", webSearch = true))
+                val answer = client.next("i", listOf(InputItem.UserText("Is it open?")), emptyList(), {}, streamed::add)
+                assertEquals(2, server.requestCount)
+                assertEquals(listOf(search), streamed)
+                assertEquals(listOf(search.copy(sources = listOf(page, other))), answer.searches)
+                assertEquals(listOf(page), answer.citations)
+                assertEquals("Open today.", answer.text)
+            } finally {
+                sdk.close()
+            }
+        }
+    }
+
+    private fun stream(stopReason: String, vararg blocks: String): MockResponse {
+        val start = """{"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":4,"output_tokens":1}}}"""
+        val finish = """{"type":"message_delta","delta":{"stop_reason":"$stopReason","stop_sequence":null},"usage":{"output_tokens":8}}"""
+        val body = (listOf(start) + blocks + finish + """{"type":"message_stop"}""").joinToString("") { data ->
+            val type = Json.parseToJsonElement(data).jsonObject.getValue("type").jsonPrimitive.content
+            "event: $type\ndata: $data\n\n"
+        }
+        return MockResponse().setHeader("Content-Type", "text/event-stream").setBody(body)
     }
 }

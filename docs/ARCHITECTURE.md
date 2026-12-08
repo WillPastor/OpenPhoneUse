@@ -170,7 +170,7 @@ shop therefore does not raise money confirmations, but buying buttons still do.
 - The prompt asks for the result first with key values in bold, tables for comparisons of three or more items, and
   no filler: no process narration, no generic advice, no repeated caveats.
 - `model/WebSearch.stripMarks` removes the hosted search's inline citation marks from the streamed text and the
-  final reply. Sources are shown under the answer instead.
+  final reply. The expandable search summary shows the queries and cited pages and is saved with the reply's extras.
 
 ## Notifications
 

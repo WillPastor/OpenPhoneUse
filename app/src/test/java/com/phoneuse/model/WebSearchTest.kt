@@ -29,14 +29,25 @@ class WebSearchTest {
                 {"type":"url_citation","url":"https://museum.example/a","title":"dup","start_index":5,"end_index":6},
                 {"type":"file_citation","file_id":"f"},
                 {"type":"url_citation","url":"https://blog.example.com/post","title":""},
+                {"type":"url_citation","url":"https://www.paper.example/","title":"paper.example"},
+                {"type":"url_citation","url":"https://www.paper.example/","title":"Publication"},
                 {"type":"url_citation","url":"javascript:alert(1)","title":"bad"}
               ]}]}
             ]""",
         ).jsonArray
         assertEquals(
-            listOf(Citation("시립 미술관", "https://museum.example/a"), Citation("blog.example.com", "https://blog.example.com/post")),
+            listOf(Citation("시립 미술관", "https://museum.example/a"), Citation("blog.example.com", "https://blog.example.com/post"),
+                Citation("Publication", "https://www.paper.example/")),
             WebSearch.citations(output),
         )
+    }
+
+    @Test fun readingAPageIsWebToolUseButDoesNotRunASearch() {
+        for (action in listOf("open_page", "find_in_page")) {
+            val call = WebSearch.parseCall(obj("""{"type":"web_search_call","id":"ws","action":{"type":"$action","url":"https://a.example","pattern":"hours"}}"""))
+            assertEquals(WebSearchCall("ws", emptyList(), isSearch = false), call)
+        }
+        assertEquals(WebSearchCall("ws", emptyList()), WebSearch.parseCall(obj("""{"type":"web_search_call","id":"ws","action":{"type":"search"}}""")))
     }
 
     @Test fun stripsInlineCitationMarks() {

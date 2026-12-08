@@ -124,7 +124,7 @@ fun ChatScreen(
     val active by vm.activeConversation.collectAsState()
     val streaming by vm.streamingText.collectAsState()
     val liveSteps by vm.liveSteps.collectAsState()
-    val liveSearches by vm.liveSearches.collectAsState()
+    val liveWebSearch by vm.liveWebSearch.collectAsState()
     // Only the card of the run shown here; another chat's question shows as the banner below.
     val card by vm.cardHere.collectAsState()
     val anyCard by vm.card.collectAsState()
@@ -231,7 +231,7 @@ fun ChatScreen(
                 MessageList(
                     if (progress) FoldLayoutPolicy.latestExchange(messages) else messages,
                     live, streaming, liveSteps, listState, Modifier.fillMaxSize(),
-                    liveSearches = liveSearches,
+                    liveWebSearch = liveWebSearch,
                     memoryIds = memoryIds,
                     onForgetMemory = onForgetMemory,
                     memoryTexts = memoryTexts,

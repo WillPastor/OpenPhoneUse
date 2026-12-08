@@ -8,6 +8,7 @@ import com.phoneuse.chat.ChatMessage
 import com.phoneuse.chat.ChatRepository
 import com.phoneuse.chat.Conversation
 import com.phoneuse.chat.MessageRole
+import com.phoneuse.chat.ReplyExtras
 import com.phoneuse.chat.StepLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,8 +31,8 @@ interface ChatRunner {
     val liveSteps: StateFlow<List<StepLog>>
     val card: StateFlow<ChatCard?>
 
-    /** Web searches of the current run so far. */
-    val liveSearches: StateFlow<Int> get() = NO_SEARCHES
+    /** Search calls and citations reported for the current run so far. */
+    val liveWebSearch: StateFlow<ReplyExtras> get() = NO_WEB_SEARCH
 
     /**
      * Returns true when a run started. A null [conversationId] makes the runner create one. [fromCard] marks text
@@ -51,7 +52,7 @@ interface ChatRunner {
     fun answer(cardId: Long, text: String): Boolean
 }
 
-private val NO_SEARCHES: StateFlow<Int> = MutableStateFlow(0)
+private val NO_WEB_SEARCH: StateFlow<ReplyExtras> = MutableStateFlow(ReplyExtras.NONE)
 
 internal class AttachmentDraft {
     val files = MutableStateFlow<List<Attachment>>(emptyList())
@@ -65,7 +66,7 @@ fun AgentRunner.asChatRunner(): ChatRunner {
         override val activeConversation = runner.activeConversation
         override val streamingText = runner.streamingText
         override val liveSteps = runner.liveSteps
-        override val liveSearches = runner.liveSearches
+        override val liveWebSearch = runner.liveWebSearch
         override val card = runner.chatGate.card
         override fun send(conversationId: Long?, text: String, fromCard: Boolean, attachments: List<Attachment>) =
             (if (fromCard) Source.CARD else Source.APP).let { source -> runner.send(conversationId, text, source, source.allowed(attachments)) }
@@ -106,7 +107,7 @@ class ChatViewModel(
     val activeConversation: StateFlow<Long?> get() = runner.activeConversation
     val streamingText: StateFlow<String> get() = runner.streamingText
     val liveSteps: StateFlow<List<StepLog>> get() = runner.liveSteps
-    val liveSearches: StateFlow<Int> get() = runner.liveSearches
+    val liveWebSearch: StateFlow<ReplyExtras> get() = runner.liveWebSearch
     val card: StateFlow<ChatCard?> get() = runner.card
 
     /**

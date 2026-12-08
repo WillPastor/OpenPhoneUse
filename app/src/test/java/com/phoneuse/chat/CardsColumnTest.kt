@@ -25,6 +25,29 @@ class CardsColumnTest {
         assertEquals(emptyList<Any>() to extras, CardsColumn.decode(raw))
     }
 
+    @Test fun savedSearchesKeepTheirQueriesAndOnlyTheirOwnCitations() {
+        val grouped = SourceLink("Opening hours", "https://museum.example/hours")
+        val answerOnly = SourceLink("Holiday dates", "https://city.example/holidays")
+        val searched = ReplyExtras(
+            webSearches = 2,
+            sources = listOf(grouped, answerOnly),
+            searchDetails = listOf(
+                SearchDetail(listOf("museum opening hours"), listOf(grouped)),
+                SearchDetail(listOf("city holidays", "holiday dates")),
+            ),
+        )
+        val raw = CardsColumn.encode(listOf(card), searched)
+        assertEquals(listOf(card) to searched, CardsColumn.decode(raw))
+        assertEquals(listOf(card), CardJson.decodeList(raw))
+    }
+
+    @Test fun olderSavedSearchesKeepTheirCountAndAnswerLevelSources() {
+        val raw = """[{"kind":"reply_extras","searches":2,"sources":[{"title":"Guide","url":"https://city.example"}]}]"""
+        val (_, reply) = CardsColumn.decode(raw)
+        assertEquals(ReplyExtras(2, listOf(SourceLink("Guide", "https://city.example"))), reply)
+        assertTrue(reply.searchDetails.isEmpty())
+    }
+
     @Test fun nothingStoresNullAndOldValuesReadWithoutExtras() {
         assertNull(CardsColumn.encode(emptyList(), ReplyExtras.NONE))
         val old = CardJson.encodeList(listOf(card))

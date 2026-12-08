@@ -18,6 +18,14 @@ data class StepLog(val text: String, val detail: String? = null, val observation
 @Serializable
 data class MemoryRef(val id: Long, val text: String)
 
+/** One hosted search call. A provider may report several queries together, or omit the query text. */
+@Serializable
+data class SearchDetail(
+    val queries: List<String> = emptyList(),
+    /** Cited pages that the provider also identified among this call's results. */
+    val sources: List<SourceLink> = emptyList(),
+)
+
 /**
  * A memory the forget tool removed, with everything needed to put it back from the reply's
  * "잊었어요 · … [되돌리기]" line. [kind] and [confidence] are the enum names.
@@ -48,9 +56,10 @@ data class ReplyExtras(
     val remembered: List<MemoryRef> = emptyList(),
     val forgotten: List<ForgottenMemory> = emptyList(),
     val planUsageLimit: Boolean = false,
+    val searchDetails: List<SearchDetail> = emptyList(),
 ) {
     val isEmpty: Boolean
-        get() = webSearches <= 0 && sources.isEmpty() && notice.isNullOrBlank() && usedMemories.isEmpty() &&
+        get() = webSearches <= 0 && sources.isEmpty() && searchDetails.isEmpty() && notice.isNullOrBlank() && usedMemories.isEmpty() &&
             remembered.isEmpty() && forgotten.isEmpty() && !planUsageLimit
 
     val usedMemoryIds: List<Long> get() = usedMemories.map { it.id }

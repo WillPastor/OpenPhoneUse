@@ -168,10 +168,10 @@ class AgentRunner(
     /** The current run's step lines so far; cleared together with [streamingText] once the reply is saved. */
     val liveSteps: StateFlow<List<StepLog>> = _liveSteps.asStateFlow()
 
-    private val _liveSearches = MutableStateFlow(0)
+    private val _liveWebSearch = MutableStateFlow(ReplyExtras.NONE)
 
-    /** Web searches the current run has made so far ("웹 n곳 확인"); reset with [streamingText]. */
-    val liveSearches: StateFlow<Int> = _liveSearches.asStateFlow()
+    /** Search queries and cited sources for the current reply, reset with [streamingText]. */
+    val liveWebSearch: StateFlow<ReplyExtras> = _liveWebSearch.asStateFlow()
 
     private val _currentTask = MutableStateFlow("")
 
@@ -302,7 +302,7 @@ class AgentRunner(
                 rawStream = ""
                 _streamingText.value = ""
                 _liveSteps.value = emptyList()
-                _liveSearches.value = 0
+                _liveWebSearch.value = ReplyExtras.NONE
             }
         }
         launched.start()
@@ -350,7 +350,7 @@ class AgentRunner(
                 // The run slot is freed by the job's completion (RunSlot, see send()), never here.
                 endRun(
                     EndOfRun(
-                        overlay, st.progress, st.conversation, st.reply, st.sources, st.searchCount(),
+                        overlay, st.progress, st.conversation, st.reply, st.webSearch.snapshot(), st.webSearch.usedWebTool,
                         st.usedMemories, st.remembered.toList(), st.forgotten.toList(), st.runSteps.finish(), st.runCards.toList(),
                         st.runExecutor?.thirdPartySeen == true, st.cancelled, source, st.learned, st.tipsOn, st.modelCalls.get(),
                         st.deviceUsed, st.stayInApp, st.outcome, st.runTitle, routine, st.serviceLost.get(), st.failureCode,
@@ -555,14 +555,13 @@ class AgentRunner(
                 when (event) {
                     AgentEvent.Thinking -> {
                         st.modelCalls.incrementAndGet()
-                        st.earlierSearches += st.turnSearches.size
-                        st.turnSearches.clear()
+                        st.webSearch.nextTurn()
                         rawStream = ""
                         _streamingText.value = ""
                     }
                     AgentEvent.TextReset -> {
-                        st.turnSearches.clear()
-                        _liveSearches.value = st.searchCount()
+                        st.webSearch.retry()
+                        _liveWebSearch.value = st.webSearch.snapshot()
                         rawStream = ""
                         _streamingText.value = ""
                     }
@@ -586,11 +585,12 @@ class AgentRunner(
                     is AgentEvent.Forgot -> st.forgotten += event.memory
                     is AgentEvent.DeviceTaskDone -> st.learned = event
                     is AgentEvent.Searching -> {
-                        st.turnSearches += event.id ?: "#${st.turnSearches.size}"
-                        _liveSearches.value = st.searchCount()
+                        st.webSearch.searching(event.call)
+                        _liveWebSearch.value = st.webSearch.snapshot()
                     }
-                    is AgentEvent.Sources -> synchronized(st.sources) {
-                        for (s in event.sources) st.sources.putIfAbsent(s.url, SourceLink(s.title, s.url))
+                    is AgentEvent.Sources -> {
+                        st.webSearch.completed(event.searches, event.sources)
+                        _liveWebSearch.value = st.webSearch.snapshot()
                     }
                     is AgentEvent.Usage ->
                         Log.i(TAG, "step=${event.step} in=${event.inputTokens} cached=${event.cachedTokens} out=${event.outputTokens} ms=${event.millis}")
@@ -668,12 +668,7 @@ class AgentRunner(
         // Cards shown during this run; they are stored with its reply, in order.
         val runCards: MutableList<CardSpec> = Collections.synchronizedList(ArrayList())
         val serviceLost = AtomicBoolean(false)
-        // Web use of this run: searches made and cited sources (first title per URL).
-        // Searches are counted by item id; the current turn's are dropped when its model call is retried.
-        @Volatile var earlierSearches = 0
-        val turnSearches = HashSet<String>()
-        fun searchCount() = earlierSearches + turnSearches.size
-        val sources = LinkedHashMap<String, SourceLink>()
+        val webSearch = RunWebSearch()
         val modelCalls = AtomicInteger(0)
         @Volatile var deviceUsed = false
         // How the run ended and finish's stay_in_app; they decide whether the chat comes back (ReturnPolicy).
@@ -702,8 +697,8 @@ class AgentRunner(
         val progress: Job?,
         val conversation: Long?,
         val reply: String?,
-        val sources: LinkedHashMap<String, SourceLink>,
-        val searches: Int,
+        val webSearch: ReplyExtras,
+        val usedWebTool: Boolean,
         val usedMemories: List<MemoryRef>,
         val remembered: List<MemoryRef>,
         val forgotten: List<ForgottenMemory>,
@@ -738,14 +733,13 @@ class AgentRunner(
         if (e.outcome == RunOutcome.FINISHED) liftPlanPause()
         if (id != null && answer != null) {
             try {
-                val cited = synchronized(e.sources) { e.sources.values.toList() }
-                val extras = ReplyExtras(
-                    e.searches, cited, usedMemories = e.usedMemories, remembered = e.remembered, forgotten = e.forgotten,
+                val extras = e.webSearch.copy(
+                    usedMemories = e.usedMemories, remembered = e.remembered, forgotten = e.forgotten,
                     planUsageLimit = usageLimit,
                 )
                 // A run that read third-party text flags the conversation in the same write as its reply.
                 chats.addMessage(
-                    id, MessageRole.ASSISTANT, answer, e.runSteps, withSources(e.runCards, cited), extras,
+                    id, MessageRole.ASSISTANT, answer, e.runSteps, withSources(e.runCards, extras.sources), extras,
                     thirdParty = e.thirdPartySeen,
                 )
             } catch (x: Exception) {
@@ -776,7 +770,7 @@ class AgentRunner(
             val kind = when {
                 e.source == Source.ROUTINE -> RequestKind.ROUTINE
                 e.deviceUsed -> RequestKind.DEVICE
-                e.searches > 0 -> RequestKind.SEARCH
+                e.usedWebTool -> RequestKind.SEARCH
                 else -> RequestKind.CHAT
             }
             guarded("usage log") { usage.record(kind, count = calls) }
@@ -784,7 +778,7 @@ class AgentRunner(
         rawStream = ""
         _streamingText.value = ""
         _liveSteps.value = emptyList()
-        _liveSearches.value = 0
+        _liveWebSearch.value = ReplyExtras.NONE
         // A run from the chat that operated another app brings the chat back, showing the reply.
         val usedDevice = e.deviceUsed && !uiVisible.value
         val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome)

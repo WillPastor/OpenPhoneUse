@@ -4,12 +4,14 @@ import com.phoneuse.app.RunSteps
 import com.phoneuse.chat.StepLog
 import com.phoneuse.chat.StepsCodec
 import com.phoneuse.i18n.Lang
+import com.phoneuse.model.Citation
 import com.phoneuse.model.InputItem
 import com.phoneuse.model.ModelClient
 import com.phoneuse.model.ModelException
 import com.phoneuse.model.ModelTurn
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.model.Usage
+import com.phoneuse.model.WebSearchCall
 import com.phoneuse.phone.ControlsTool
 import com.phoneuse.phone.FakeControls
 import com.phoneuse.risk.RiskCategory
@@ -698,6 +700,9 @@ class AgentLoopTest {
     }
 
     @Test fun webSearchesAndCitationsBecomeEvents() = runTest {
+        val live = WebSearchCall("ws_1", listOf("전시"))
+        val source = Citation("A", "https://a.example")
+        val complete = listOf(live.copy(sources = listOf(source)), WebSearchCall("ws_2", listOf("시간")))
         val model = object : ModelClient {
             override suspend fun next(instructions: String, input: List<InputItem>, tools: List<ToolSpec>, onTextDelta: (String) -> Unit) =
                 error("the loop should report searches")
@@ -707,20 +712,20 @@ class AgentLoopTest {
                 input: List<InputItem>,
                 tools: List<ToolSpec>,
                 onTextDelta: (String) -> Unit,
-                onSearch: (com.phoneuse.model.WebSearchCall) -> Unit,
+                onSearch: (WebSearchCall) -> Unit,
             ): ModelTurn {
-                onSearch(com.phoneuse.model.WebSearchCall("ws_1", listOf("전시")))
+                onSearch(live)
                 onTextDelta("답")
-                return ModelTurn("답", emptyList(), null, listOf(com.phoneuse.model.Citation("A", "https://a.example")))
+                return ModelTurn("답", emptyList(), null, listOf(source), searches = complete)
             }
         }
         val events = rig(model).loop.run(emptyList(), "t", observeFirst = false).toList()
         assertEquals(
             listOf(
                 AgentEvent.Thinking,
-                AgentEvent.Searching(listOf("전시"), "ws_1"),
+                AgentEvent.Searching(live),
                 AgentEvent.TextDelta("답"),
-                AgentEvent.Sources(listOf(com.phoneuse.model.Citation("A", "https://a.example"))),
+                AgentEvent.Sources(listOf(source), complete),
                 AgentEvent.Finished("답"),
             ),
             events,
@@ -749,7 +754,7 @@ class AgentLoopTest {
         val events = rig(model).loop.run(emptyList(), "t", observeFirst = false).toList()
         val searchAndReset = events.filter { it is AgentEvent.Searching || it == AgentEvent.TextReset }
         assertEquals(
-            listOf(AgentEvent.Searching(listOf("q"), "ws_1"), AgentEvent.TextReset, AgentEvent.Searching(listOf("q"), "ws_2")),
+            listOf(AgentEvent.Searching(WebSearchCall("ws_1", listOf("q"))), AgentEvent.TextReset, AgentEvent.Searching(WebSearchCall("ws_2", listOf("q")))),
             searchAndReset,
         )
     }

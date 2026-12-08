@@ -6,13 +6,43 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
-import java.net.URI
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** One hosted web search the model ran. [queries] is empty while the call is still in progress. */
-data class WebSearchCall(val id: String?, val queries: List<String>)
+/** A hosted web tool call. [sources] are results for the whole search, separate from the answer's citations. */
+data class WebSearchCall(
+    val id: String?,
+    val queries: List<String>,
+    val sources: List<Citation> = emptyList(),
+    /** Opening a known page or finding text within it uses the web tool without running another search. */
+    val isSearch: Boolean = true,
+) {
+    /** Later events for the same item can fill in the query, the action type, or the result URLs. */
+    internal fun updatedBy(update: WebSearchCall) = update.copy(
+        queries = (queries + update.queries).distinct(),
+        sources = (update.sources + sources).withUniqueUrls(),
+        isSearch = isSearch && update.isSearch,
+    )
+}
 
-/** A source the answer cites (`url_citation` annotation). */
+/** A provider-supplied page title and web URL. */
 data class Citation(val title: String, val url: String)
+
+/** Providers sometimes return just the URL or domain in place of a page title. */
+internal fun Citation.hasPageTitle(): Boolean {
+    if (title.isBlank() || title == url) return false
+    val host = url.toHttpUrlOrNull()?.host ?: return true
+    return !title.equals(host, ignoreCase = true) && !title.equals(host.removePrefix("www."), ignoreCase = true)
+}
+
+/** Keep link order and the first available page title for each URL. */
+internal fun Iterable<Citation>.withUniqueUrls(): List<Citation> {
+    val pages = linkedMapOf<String, Citation>()
+    for (page in this) {
+        val first = pages[page.url]
+        if (first == null || (!first.hasPageTitle() && page.hasPageTitle())) pages[page.url] = page
+    }
+    return pages.values.toList()
+}
 
 /** The model-hosted web search tool and the parts of a response it adds. */
 object WebSearch {
@@ -26,16 +56,20 @@ object WebSearch {
     fun parseCall(item: JsonObject): WebSearchCall? {
         if (item.string("type") != "web_search_call") return null
         val action = item["action"] as? JsonObject
+        val type = action?.string("type")
+        if (type != null && type != "search") return WebSearchCall(item.string("id"), emptyList(), isSearch = false)
         val many = (action?.get("queries") as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
             .orEmpty()
         val queries = many.ifEmpty { listOfNotNull(action?.string("query")?.trim()?.takeIf(String::isNotEmpty)) }
-        return WebSearchCall(item.string("id"), queries)
+        val sources = (action?.get("sources") as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonObject)?.let(::link) }.withUniqueUrls()
+        return WebSearchCall(item.string("id"), queries, sources)
     }
 
     /** The `url_citation`s of the response's message items, first occurrence of each URL, http(s) only. */
     fun citations(output: JsonArray): List<Citation> {
-        val seen = LinkedHashMap<String, Citation>()
+        val cited = mutableListOf<Citation>()
         for (item in output) {
             val obj = item as? JsonObject ?: continue
             if (obj.string("type") != "message") continue
@@ -43,15 +77,11 @@ object WebSearch {
                 for (a in (part as? JsonObject)?.get("annotations") as? JsonArray ?: continue) {
                     val ann = a as? JsonObject ?: continue
                     if (ann.string("type") != "url_citation") continue
-                    val url = ann.string("url")?.trim() ?: continue
-                    if (!url.startsWith("https://") && !url.startsWith("http://")) continue
-                    if (url in seen) continue
-                    val title = ann.string("title")?.trim()?.takeIf(String::isNotEmpty) ?: host(url)
-                    seen[url] = Citation(title, url)
+                    link(ann)?.let(cited::add)
                 }
             }
         }
-        return seen.values.toList()
+        return cited.withUniqueUrls()
     }
 
     /**
@@ -68,7 +98,13 @@ object WebSearch {
 
     private val MARK = Regex("\uE200[^\uE200\uE201]*(?:\uE201|$)|[\uE200-\uE2FF]")
 
-    private fun host(url: String): String = runCatching { URI(url).host }.getOrNull()?.removePrefix("www.") ?: url
+    internal fun link(page: JsonObject): Citation? {
+        val url = page.string("url")?.trim() ?: return null
+        if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return null
+        val host = url.toHttpUrlOrNull()?.host ?: return null
+        val title = page.string("title")?.trim()?.takeIf(String::isNotEmpty) ?: host.removePrefix("www.")
+        return Citation(title, url)
+    }
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 }

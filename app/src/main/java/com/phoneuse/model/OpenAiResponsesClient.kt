@@ -59,23 +59,47 @@ class OpenAiResponsesClient(
         onSearch: (WebSearchCall) -> Unit,
     ): ModelTurn {
         var verbosity = options.verbosity?.takeIf { verbosityKey() !in noVerbosity }
-        var carry = verbosityKey() !in noReasoningCarry
+        var carry = verbosityKey() !in noReasoningCarry && !off("include")
         var droppedCarry = false
+        var searchSources = options.webSearch && !off("include") && !off(SEARCH_SOURCES)
+        var droppedSources = false
         while (true) {
             try {
-                val turn = send(body(instructions, input, tools, verbosity, carry), onTextDelta, onSearch)
+                val turn = send(body(instructions, input, tools, verbosity, carry, searchSources), onTextDelta, onSearch)
                 // Remembered only once the request without it went through: a 400 that merely mentioned it (and
                 // fails anyway) must not turn reasoning carry off for every later run.
                 if (droppedCarry) noReasoningCarry += verbosityKey()
+                if (droppedSources) rejected += verbosityKey() + "|" + SEARCH_SOURCES
                 return turn
             } catch (e: ModelException) {
                 // Some backends or models reject text.verbosity or encrypted reasoning: drop that one, for the rest
                 // of the session, and try again.
                 if (e.status != 400) throw e
+                // Try the original request before sacrificing encrypted reasoning on a route with fewer includes.
+                val error = e.message.orEmpty()
+                val param = errorField(error, "param")
+                val include = when {
+                    param == "include[0]" -> if (carry) ENCRYPTED_REASONING else SEARCH_SOURCES
+                    param == "include[1]" && carry && searchSources -> SEARCH_SOURCES
+                    SEARCH_SOURCES in error -> SEARCH_SOURCES
+                    ENCRYPTED_REASONING in error -> ENCRYPTED_REASONING
+                    param == "include" -> if (searchSources) SEARCH_SOURCES else ENCRYPTED_REASONING
+                    else -> null
+                }
+                if (include == SEARCH_SOURCES && searchSources) {
+                    searchSources = false
+                    droppedSources = true
+                    continue
+                }
+                if (include == ENCRYPTED_REASONING && carry) {
+                    carry = false
+                    droppedCarry = true
+                    continue
+                }
                 // The ChatGPT plan route names a field it does not take (error.param): leave it out from now on.
                 // Rejected tools are sent again grouped in a namespace, the form that route documents.
                 if (e.code == UNSUPPORTED_CAPABILITY) {
-                    val field = droppable(errorField(e.message.orEmpty(), "param"))
+                    val field = droppable(param)
                     if (field != null && rejected.add(verbosityKey() + "|" + field)) {
                         if (field == "text") verbosity = null
                         if (field == "include") carry = false
@@ -87,10 +111,6 @@ class OpenAiResponsesClient(
                     verbosity != null && rejectsVerbosity(e.message) -> {
                         noVerbosity += verbosityKey()
                         verbosity = null
-                    }
-                    carry && rejectsReasoning(e.message) -> {
-                        carry = false
-                        droppedCarry = true
                     }
                     else -> throw e
                 }
@@ -110,6 +130,7 @@ class OpenAiResponsesClient(
         tools: List<ToolSpec>,
         verbosity: String?,
         carryReasoning: Boolean,
+        searchSources: Boolean,
     ): String =
         buildJsonObject {
             put("model", options.model)
@@ -118,7 +139,10 @@ class OpenAiResponsesClient(
                 // Reasoning from another provider (the user switched mid-conversation) means nothing here.
                 input.forEach { if (it !is InputItem.Reasoning || (carryReasoning && it.raw.isOpenAiReasoning())) add(it.toJson()) }
             })
-            if (carryReasoning && !off("include")) put("include", buildJsonArray { add(JsonPrimitive("reasoning.encrypted_content")) })
+            if (!off("include") && (carryReasoning || searchSources)) put("include", buildJsonArray {
+                if (carryReasoning) add(JsonPrimitive(ENCRYPTED_REASONING))
+                if (searchSources) add(JsonPrimitive(SEARCH_SOURCES))
+            })
             put("tools", buildJsonArray {
                 if (off("tools")) {
                     if (tools.isNotEmpty()) add(buildJsonObject {
@@ -156,16 +180,6 @@ class OpenAiResponsesClient(
 
     /** Only an error that names verbosity: other 400s that mention some "text" field are real errors. */
     private fun rejectsVerbosity(message: String?): Boolean = message?.contains("verbosity", ignoreCase = true) == true
-
-    /**
-     * Only an error about the include parameter or encrypted reasoning itself: a 400 about reasoning.effort or an
-     * input item merely mentions "reasoning" and is a real error.
-     */
-    private fun rejectsReasoning(message: String?): Boolean {
-        if (message == null) return false
-        if (message.contains("reasoning.encrypted_content", ignoreCase = true)) return true
-        return errorField(message, "param") == "include"
-    }
 
     /** [field] of the error object in a JSON error body (`{"error":{...}}` or the root), or null. */
     private fun errorField(body: String, field: String): String? = try {
@@ -205,7 +219,10 @@ class OpenAiResponsesClient(
 
     /** Per-request callbacks; reports each `web_search_call` item once. Also notes when output first came. */
     private class Listener(val onTextDelta: (String) -> Unit, private val onSearch: (WebSearchCall) -> Unit) {
-        private val reported = HashSet<String>()
+        // The provider id or output index identifies an item across events. Negative keys are stream items
+        // without either identifier (some compatible servers omit them).
+        private val searches = LinkedHashMap<Any, WebSearchCall>()
+        private var nextAnonymousKey = -1
         /** Items from `output_item.done`, in order: a stream may complete with an empty `output`. */
         val doneItems = ArrayList<JsonElement>()
         val startedNs = System.nanoTime()
@@ -219,13 +236,33 @@ class OpenAiResponsesClient(
         fun ms(ns: Long): Long? = if (ns == 0L) null else (ns - startedNs) / 1_000_000
 
         /** [done] is true for `output_item.done`: an item that still has no queries is reported then. */
-        fun search(call: WebSearchCall, done: Boolean) {
+        fun search(call: WebSearchCall, outputIndex: Int?, done: Boolean) {
             val id = call.id
             // Without an id the added and done events cannot be matched, so only done reports it.
             if (id == null && !done) return
             if (call.queries.isEmpty() && !done) return
-            if (id != null && !reported.add(id)) return
-            onSearch(call)
+            if (record(id ?: outputIndex ?: nextAnonymousKey--, call)) onSearch(call)
+        }
+
+        fun completedSearches(output: JsonArray?): List<WebSearchCall> {
+            val unindexed = searches.keys.filterIsInstance<Int>().filter { it < 0 }.toMutableList()
+            val finalOrder = linkedSetOf<Any>()
+            output?.forEachIndexed { index, item ->
+                val call = (item as? JsonObject)?.let(WebSearch::parseCall) ?: return@forEachIndexed
+                val key = call.id ?: if (index in searches) index else {
+                    // With neither id nor index in the stream, match only identical queries, once each.
+                    unindexed.firstOrNull { searches[it]?.queries == call.queries }?.also { unindexed.remove(it) } ?: index
+                }
+                finalOrder.add(key)
+                record(key, call)
+            }
+            return if (finalOrder.size == searches.size) finalOrder.map(searches::getValue) else searches.values.toList()
+        }
+
+        private fun record(key: Any, call: WebSearchCall): Boolean {
+            val previous = searches[key]
+            searches[key] = previous?.updatedBy(call) ?: call
+            return previous == null
         }
     }
 
@@ -289,14 +326,14 @@ class OpenAiResponsesClient(
             }
             "response.output_item.added", "response.output_item.done" -> {
                 listener.output()
-                val item = runCatching {
-                    json.parseToJsonElement(event.data).jsonObject["item"] as? JsonObject
-                }.getOrNull()
-                item?.let(WebSearch::parseCall)?.let { listener.search(it, done = type == "response.output_item.done") }
+                val payload = runCatching { json.parseToJsonElement(event.data).jsonObject }.getOrNull()
+                val item = payload?.get("item") as? JsonObject
+                val index = (payload?.get("output_index") as? JsonPrimitive)?.intOrNull
+                item?.let(WebSearch::parseCall)?.let { listener.search(it, index, done = type == "response.output_item.done") }
                 if (item != null && type == "response.output_item.done") listener.doneItems += item
             }
-            "response.completed" -> return parse(event.data, listener.doneItems)
-            "response.incomplete" -> return incomplete(event.data, listener.doneItems)
+            "response.completed" -> return parse(event.data, listener)
+            "response.incomplete" -> return incomplete(event.data, listener)
             "response.failed", "error" -> {
                 val err = failureError(event.data)
                 val message = (err?.get("message") as? JsonPrimitive)?.contentOrNull ?: event.data.take(ERROR_BODY_LIMIT)
@@ -319,7 +356,7 @@ class OpenAiResponsesClient(
      * any other reason (a content filter, ...) or nothing usable is a final error: the same request would stop the
      * same way, so it is not retried.
      */
-    private fun incomplete(data: String, streamed: List<JsonElement>): ModelTurn {
+    private fun incomplete(data: String, listener: Listener): ModelTurn {
         val reason = try {
             val response = json.parseToJsonElement(data).jsonObject["response"] as? JsonObject
             ((response?.get("incomplete_details") as? JsonObject)?.get("reason") as? JsonPrimitive)?.contentOrNull
@@ -327,21 +364,23 @@ class OpenAiResponsesClient(
             null
         } ?: "unknown"
         if (reason == "max_output_tokens") {
-            val turn = try { parse(data, streamed) } catch (e: ModelException) { null }
+            val turn = try { parse(data, listener) } catch (e: ModelException) { null }
             if (turn != null && (turn.text != null || turn.calls.isNotEmpty())) return turn
         }
         throw ModelException(200, "The model stopped early ($reason)", code = "incomplete:$reason", retryable = false, failure = ModelFailure.STOPPED_EARLY)
     }
 
-    /** [data] is the `response.completed` event payload; [streamed] stands in when its `output` is empty. */
-    private fun parse(data: String, streamed: List<JsonElement>): ModelTurn {
+    /** A stream may complete with an empty or partial output array. */
+    private fun parse(data: String, listener: Listener): ModelTurn {
         try {
             val root = json.parseToJsonElement(data).jsonObject.getValue("response").jsonObject
             val text = StringBuilder()
             var hasText = false
             val calls = mutableListOf<InputItem.FunctionCall>()
             val reasoning = mutableListOf<InputItem.Reasoning>()
-            val output = root["output"]?.jsonArray?.takeIf { it.isNotEmpty() } ?: JsonArray(streamed)
+            val final = root["output"]?.jsonArray
+            val streamed = JsonArray(listener.doneItems)
+            val output = final?.takeIf { it.isNotEmpty() } ?: streamed
             for (item in output) {
                 val obj = item.jsonObject
                 when (obj["type"]?.jsonPrimitive?.contentOrNull) {
@@ -368,7 +407,9 @@ class OpenAiResponsesClient(
                 val cached = (u["input_tokens_details"] as? JsonObject)?.get("cached_tokens")?.jsonPrimitive?.intOrNull ?: 0
                 if (inTok != null && outTok != null) Usage(inTok, outTok, cached) else null
             }
-            return ModelTurn(if (hasText) text.toString() else null, calls, usage, WebSearch.citations(output), reasoning = reasoning)
+            val citations = if (output === streamed) WebSearch.citations(streamed)
+                else (WebSearch.citations(output) + WebSearch.citations(streamed)).withUniqueUrls()
+            return ModelTurn(if (hasText) text.toString() else null, calls, usage, citations, reasoning = reasoning, searches = listener.completedSearches(final))
         } catch (e: Exception) {
             throw ModelException(200, "Failed to parse response: ${e.message}", failure = ModelFailure.BAD_RESPONSE)
         }
@@ -436,6 +477,8 @@ class OpenAiResponsesClient(
 
     internal companion object {
         val JSON_MEDIA_TYPE = "application/json".toMediaType()
+        private const val ENCRYPTED_REASONING = "reasoning.encrypted_content"
+        private const val SEARCH_SOURCES = "web_search_call.action.sources"
 
         /** Error types that name the case better than the code beside them. */
         private val KNOWN_CODES = setOf("usage_limit_reached", "usage_not_included", "insufficient_quota")

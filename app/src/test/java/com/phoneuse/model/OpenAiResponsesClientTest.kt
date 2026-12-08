@@ -369,28 +369,39 @@ class OpenAiResponsesClientTest {
         server.enqueue(ok())
         server.enqueue(ok())
         client(webSearch = true).next("i", emptyList(), listOf(tool))
-        val on = bodyOf(server.takeRequest())["tools"]!!.jsonArray
+        val body = bodyOf(server.takeRequest())
+        assertTrue(body["include"]!!.jsonArray.any { it.jsonPrimitive.content == "web_search_call.action.sources" })
+        val on = body["tools"]!!.jsonArray
         assertEquals(2, on.size)
         val ws = on.map { it.jsonObject }.single { it["type"]!!.jsonPrimitive.content == "web_search" }
         assertEquals("true", ws["external_web_access"]!!.jsonPrimitive.content)
         assertEquals(2, ws.size)
         client(webSearch = false).next("i", emptyList(), listOf(tool))
-        val off = bodyOf(server.takeRequest())["tools"]!!.jsonArray
+        val withoutSearch = bodyOf(server.takeRequest())
+        assertTrue(withoutSearch["include"]!!.jsonArray.none { it.jsonPrimitive.content == "web_search_call.action.sources" })
+        val off = withoutSearch["tools"]!!.jsonArray
         assertTrue(off.none { it.jsonObject["type"]!!.jsonPrimitive.content == "web_search" })
     }
 
     @Test fun reportsSearchesAndCitations() = runBlocking {
         val item = """{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"전시"}}"""
+        val withResults = """{"type":"web_search_call","id":"ws_1","action":{"type":"search","query":"전시","sources":[{"type":"url","url":"https://a.example/x"},{"type":"url","url":"https://other.example/y"}]}}"""
+        val finalOnly = """{"type":"web_search_call","id":"ws_3","action":{"type":"search","query":"시간"}}"""
         server.enqueue(sse(
             "response.output_item.added" to """{"type":"response.output_item.added","item":{"type":"web_search_call","id":"ws_1","status":"in_progress"}}""",
             "response.output_item.done" to """{"type":"response.output_item.done","item":$item}""",
             "response.output_item.added" to """{"type":"response.output_item.added","item":{"type":"web_search_call","id":"ws_2","action":{"type":"search","query":"후기"}}}""",
             "response.output_item.done" to """{"type":"response.output_item.done","item":{"type":"web_search_call","id":"ws_2","action":{"type":"search","query":"후기"}}}""",
-            completed("""{"output":[$item,{"type":"message","content":[{"type":"output_text","text":"답","annotations":[{"type":"url_citation","url":"https://a.example/x","title":"A"}]}]}]}"""),
+            completed("""{"output":[$withResults,$finalOnly,{"type":"message","content":[{"type":"output_text","text":"답","annotations":[{"type":"url_citation","url":"https://a.example/x","title":"A"}]}]}]}"""),
         ))
         val searches = mutableListOf<WebSearchCall>()
         val turn = client().next("i", emptyList(), emptyList(), {}, { searches += it })
         assertEquals(listOf(WebSearchCall("ws_1", listOf("전시")), WebSearchCall("ws_2", listOf("후기"))), searches)
+        assertEquals(listOf(
+            WebSearchCall("ws_1", listOf("전시"), listOf(Citation("a.example", "https://a.example/x"), Citation("other.example", "https://other.example/y"))),
+            WebSearchCall("ws_2", listOf("후기")),
+            WebSearchCall("ws_3", listOf("시간")),
+        ), turn.searches)
         assertEquals("답", turn.text)
         assertEquals(listOf(Citation("A", "https://a.example/x")), turn.citations)
     }
@@ -403,8 +414,50 @@ class OpenAiResponsesClientTest {
             completed("""{"output":[]}"""),
         ))
         val searches = mutableListOf<WebSearchCall>()
-        client().next("i", emptyList(), emptyList(), {}, { searches += it })
+        val turn = client().next("i", emptyList(), emptyList(), {}, { searches += it })
         assertEquals(listOf(WebSearchCall(null, listOf("q"))), searches)
+        assertEquals(searches, turn.searches)
+    }
+
+    @Test fun unsupportedSearchSourcesKeepSearchAndEncryptedReasoningAvailable() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"Unsupported include: web_search_call.action.sources","param":"include[1]"}}"""))
+        server.enqueue(ok())
+        server.enqueue(ok())
+        val c = client(webSearch = true)
+        c.next("i", emptyList(), emptyList())
+        c.next("i", emptyList(), emptyList())
+        assertEquals(2, bodyOf(server.takeRequest())["include"]!!.jsonArray.size)
+        repeat(2) {
+            val body = bodyOf(server.takeRequest())
+            assertEquals(listOf("reasoning.encrypted_content"), body["include"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertTrue(body["tools"]!!.jsonArray.any { it.jsonObject["type"]!!.jsonPrimitive.content == "web_search" })
+        }
+    }
+
+    @Test fun rejectionOfReasoningIncludeByIndexKeepsSearchSources() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"Unsupported value","param":"include[0]"}}"""))
+        server.enqueue(ok())
+        client(webSearch = true).next("i", emptyList(), emptyList())
+        assertEquals(2, bodyOf(server.takeRequest())["include"]!!.jsonArray.size)
+        assertEquals(listOf("web_search_call.action.sources"), bodyOf(server.takeRequest())["include"]!!.jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    @Test fun completionKeepsCitationsFromDoneItemsAndMatchesAnonymousSearchesByOutputIndex() = runBlocking {
+        val first = """{"type":"web_search_call","action":{"query":"first"}}"""
+        val second = """{"type":"web_search_call","action":{"query":"second"}}"""
+        val completedSecond = """{"type":"web_search_call","action":{"sources":[{"url":"https://second.example/"}]}}"""
+        val annotated = """{"type":"message","content":[{"type":"output_text","text":"Answer","annotations":[{"type":"url_citation","url":"https://second.example/","title":"Second page"}]}]}"""
+        server.enqueue(sse(
+            "response.output_item.done" to """{"output_index":1,"item":$second}""",
+            "response.output_item.done" to """{"output_index":2,"item":$annotated}""",
+            completed("""{"output":[$first,$completedSecond,{"type":"message","content":[{"type":"output_text","text":"Answer"}]}]}"""),
+        ))
+        val turn = client(webSearch = true).next("i", emptyList(), emptyList())
+        assertEquals(listOf(Citation("Second page", "https://second.example/")), turn.citations)
+        assertEquals(listOf(
+            WebSearchCall(null, listOf("first")),
+            WebSearchCall(null, listOf("second"), listOf(Citation("second.example", "https://second.example/"))),
+        ), turn.searches)
     }
 
     // ---- prompt cache, verbosity, developer note, timings ----------------------------------------
