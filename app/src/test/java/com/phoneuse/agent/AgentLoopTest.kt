@@ -746,6 +746,20 @@ class AgentLoopTest {
         ), events.filterIsInstance<AgentEvent.Sources>())
     }
 
+    @Test fun searchesOrResultsThatArriveOnlyWithTheCompletedTurnMarkTheRunAsThirdParty() = runTest {
+        // A streamed search marks the run when it is reported; these come with the turn itself.
+        suspend fun marked(answer: ModelTurn): Boolean {
+            val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate())
+            AgentLoop(FakeModelClient(listOf(answer)), executor, SteeringQueue()).run(emptyList(), "t", observeFirst = false).toList()
+            return executor.thirdPartySeen
+        }
+        val search = WebSearchCall("srvtoolu_1", listOf("museum hours"))
+        val results = mapOf("srvtoolu_1" to listOf(Citation("Hours", "https://museum.example/hours")))
+        assertFalse(marked(turn(text = "Done")))
+        assertTrue(marked(turn(text = "Done").copy(searches = listOf(search))))
+        assertTrue(marked(turn(text = "Done").copy(deferredSearchResults = results)))
+    }
+
     @Test fun retryAfterSearchResetsTheTurn() = runTest {
         var call = 0
         val model = object : ModelClient {
@@ -770,6 +784,43 @@ class AgentLoopTest {
         assertEquals(
             listOf(AgentEvent.Searching(WebSearchCall("ws_1", listOf("q"))), AgentEvent.TextReset, AgentEvent.Searching(WebSearchCall("ws_2", listOf("q")))),
             searchAndReset,
+        )
+    }
+
+    @Test fun overflowRetryAfterSearchResetsTheTurn() = runTest {
+        val thought = InputItem.Reasoning(JsonObject(mapOf("encrypted_content" to kotlinx.serialization.json.JsonPrimitive("r"))))
+        var n = 0
+        val model = object : ModelClient {
+            override suspend fun next(instructions: String, input: List<InputItem>, tools: List<ToolSpec>, onTextDelta: (String) -> Unit) =
+                error("unused")
+
+            override suspend fun next(
+                instructions: String,
+                input: List<InputItem>,
+                tools: List<ToolSpec>,
+                onTextDelta: (String) -> Unit,
+                onSearch: (WebSearchCall) -> Unit,
+            ): ModelTurn {
+                n++
+                // Three steps first, so the overflow retry has older reasoning to cut.
+                if (n <= 3) return ModelTurn(null, listOf(call("list_apps")), null, reasoning = listOf(thought))
+                onTextDelta("답")
+                onSearch(WebSearchCall("ws_$n", listOf("q")))
+                if (n == 4) {
+                    delay(1) // a real stream fails after its first events have been shown
+                    throw ModelException(400, """{"error":{"code":"context_length_exceeded","message":"too long"}}""", code = "context_length_exceeded")
+                }
+                return ModelTurn("답", emptyList(), null)
+            }
+        }
+        val events = rig(model).loop.run(emptyList(), "t", observeFirst = false).toList()
+        assertEquals(AgentEvent.Finished("답"), events.last())
+        assertEquals(
+            listOf(
+                AgentEvent.TextDelta("답"), AgentEvent.Searching(WebSearchCall("ws_4", listOf("q"))), AgentEvent.TextReset,
+                AgentEvent.TextDelta("답"), AgentEvent.Searching(WebSearchCall("ws_5", listOf("q"))),
+            ),
+            events.filter { it is AgentEvent.TextDelta || it is AgentEvent.Searching || it == AgentEvent.TextReset },
         )
     }
 
