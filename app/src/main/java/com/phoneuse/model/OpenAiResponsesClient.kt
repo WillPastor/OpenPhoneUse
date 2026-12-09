@@ -60,42 +60,31 @@ class OpenAiResponsesClient(
     ): ModelTurn {
         var verbosity = options.verbosity?.takeIf { verbosityKey() !in noVerbosity }
         var carry = verbosityKey() !in noReasoningCarry && !off("include")
-        var droppedCarry = false
         var searchSources = options.webSearch && !off("include") && !off(SEARCH_SOURCES)
-        var droppedSources = false
+        // The include value left out last; see the success branch.
+        var dropped: String? = null
         while (true) {
             try {
                 val turn = send(body(instructions, input, tools, verbosity, carry, searchSources), onTextDelta, onSearch)
                 // Remembered only once the request without it went through: a 400 that merely mentioned it (and
-                // fails anyway) must not turn reasoning carry off for every later run.
-                if (droppedCarry) noReasoningCarry += verbosityKey()
-                if (droppedSources) rejected += verbosityKey() + "|" + SEARCH_SOURCES
+                // fails anyway) must not turn reasoning carry off for every later run. When both values had to go,
+                // only the last one is known to matter; a wrongly blamed first one is tried again next call.
+                when (dropped) {
+                    ENCRYPTED_REASONING -> noReasoningCarry += verbosityKey()
+                    SEARCH_SOURCES -> rejected += verbosityKey() + "|" + SEARCH_SOURCES
+                }
                 return turn
             } catch (e: ModelException) {
                 // Some backends or models reject text.verbosity or encrypted reasoning: drop that one, for the rest
                 // of the session, and try again.
                 if (e.status != 400) throw e
-                // Try the original request before sacrificing encrypted reasoning on a route with fewer includes.
-                val error = e.message.orEmpty()
-                val param = errorField(error, "param")
-                val include = when {
-                    param == "include[0]" -> if (carry) ENCRYPTED_REASONING else SEARCH_SOURCES
-                    param == "include[1]" && carry && searchSources -> SEARCH_SOURCES
-                    SEARCH_SOURCES in error -> SEARCH_SOURCES
-                    ENCRYPTED_REASONING in error -> ENCRYPTED_REASONING
-                    param == "include" -> if (searchSources) SEARCH_SOURCES else ENCRYPTED_REASONING
-                    else -> null
-                }
-                if (include == SEARCH_SOURCES && searchSources) {
-                    searchSources = false
-                    droppedSources = true
+                val include = rejectedInclude(e, carry, searchSources)
+                if (include != null) {
+                    if (include == SEARCH_SOURCES) searchSources = false else carry = false
+                    dropped = include
                     continue
                 }
-                if (include == ENCRYPTED_REASONING && carry) {
-                    carry = false
-                    droppedCarry = true
-                    continue
-                }
+                val param = errorField(e.message.orEmpty(), "param")
                 // The ChatGPT plan route names a field it does not take (error.param): leave it out from now on.
                 // Rejected tools are sent again grouped in a namespace, the form that route documents.
                 if (e.code == UNSUPPORTED_CAPABILITY) {
@@ -176,6 +165,27 @@ class OpenAiResponsesClient(
         val p = param?.trim()?.lowercase() ?: return null
         if ("service" in p && "tier" in p) return "service_tier"
         return p.substringBefore('.').substringBefore('[').takeIf { it in DROPPABLE }
+    }
+
+    /**
+     * The include value a 400 rejects, among those sent, or null when it is not about one. An index in error.param
+     * names it; otherwise a value the message names. A bare "include" (a model without encrypted reasoning) or a
+     * message naming both (a list of allowed values) blames reasoning first, as before search sources were sent;
+     * the plan route's bare "include" is its unsupported-field error, handled by the caller.
+     */
+    private fun rejectedInclude(e: ModelException, carry: Boolean, searchSources: Boolean): String? {
+        val sent = listOfNotNull(ENCRYPTED_REASONING.takeIf { carry }, SEARCH_SOURCES.takeIf { searchSources })
+        val message = e.message.orEmpty()
+        val param = errorField(message, "param")
+        val named = sent.filter { message.contains(it, ignoreCase = true) }
+        return when {
+            param != null && param.startsWith("include[") ->
+                param.removePrefix("include[").substringBefore(']').toIntOrNull()?.let(sent::getOrNull)
+            named.size == 1 -> named.single()
+            named.size > 1 -> sent.first()
+            param == "include" && e.code != UNSUPPORTED_CAPABILITY -> sent.firstOrNull()
+            else -> null
+        }
     }
 
     /** Only an error that names verbosity: other 400s that mention some "text" field are real errors. */
@@ -395,7 +405,20 @@ class OpenAiResponsesClient(
                 if (inTok != null && outTok != null) Usage(inTok, outTok, cached) else null
             }
             // Each search item carries its result URLs when the request asked for them (SEARCH_SOURCES).
-            val searches = output.mapNotNull { (it as? JsonObject)?.let(WebSearch::parseCall) }
+            val searches = output.mapNotNull { (it as? JsonObject)?.let(WebSearch::parseCall) }.toMutableList()
+            // URLs a completed stream item listed are kept when the final output leaves its search out or lists it
+            // without them. The run joins searches by ID, so an item without one is left as the final output has it.
+            for (item in streamed) {
+                val call = (item as? JsonObject)?.let(WebSearch::parseCall) ?: continue
+                if (call.id == null || call.sources.isEmpty()) continue
+                val index = searches.indexOfFirst { it.id == call.id }
+                if (index < 0) {
+                    searches += call
+                } else {
+                    val final = searches[index]
+                    searches[index] = final.copy(sources = (final.sources + call.sources).withUniqueUrls())
+                }
+            }
             // A citation on a completed stream item is kept even when the final output leaves it out.
             val citations = (WebSearch.citations(JsonArray(streamed + output)) + cited).withUniqueUrls()
             return ModelTurn(if (hasText) text.toString() else null, calls, usage, citations, reasoning = reasoning, searches = searches)

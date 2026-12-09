@@ -17,48 +17,106 @@ class SearchSummaryTest {
 
     private fun reopened(extras: ReplyExtras) = searchSummary(CardsColumn.decode(CardsColumn.encode(emptyList(), extras)).second)
 
-    @Test fun sameTitledLinksWhoseParametersDifferInValueKeepTheirOwnRows() {
-        val a = SourceLink("Forecast", "https://example.org/forecast?station=A&utm_source=openai")
-        val b = SourceLink("Forecast", "https://example.org/forecast?station=B&utm_source=openai")
+    @Test fun pagesSitUnderTheSearchThatFoundThemAndTheRestUnderSourcesCited() {
+        // The shape of a reply saved on the phone (2026-12-09): one search with three queries found the NASA page,
+        // a second search found the geyser page, and the PDF was cited with no search listing it.
+        val nasa = SourceLink("Perseverance Rover Location Map - NASA Science", "https://science.nasa.gov/mission/mars-2020-perseverance/location-map/")
+        val geyser = SourceLink("Old Faithful Geyser (U.S. National Park Service)", "https://www.nps.gov/places/old-faithful-geyser.htm")
+        val pdf = SourceLink("Resources & Issues 2023 Front", "https://www.nps.gov/yell/learn/upload/0_RI_2026_front.pdf")
+        val first = listOf("site:nasa.gov Perseverance landed Jezero Crater", "site:nps.gov Old Faithful interval", "site:usgs.gov Old Faithful")
+        val second = listOf("Old Faithful average 90 minutes site:nps.gov")
         val summary = reopened(ReplyExtras(
-            webSearches = 2, sources = listOf(a, b),
-            searchDetails = listOf(SearchDetail(listOf("station A"), listOf(a)), SearchDetail(listOf("station B"), listOf(b))),
+            webSearches = 2, sources = listOf(nasa, geyser, pdf),
+            searchDetails = listOf(SearchDetail(first, listOf(nasa)), SearchDetail(second, listOf(geyser))),
         ))
-        assertEquals(listOf(a, b), summary.pages)
-        assertEquals(listOf("station A", "station B"), summary.queries)
+        assertEquals(listOf(SearchGroup(first, listOf(nasa)), SearchGroup(second, listOf(geyser))), summary.groups)
+        assertEquals(listOf(pdf), summary.cited)
+        assertTrue(summary.otherQueries.isEmpty())
+        assertEquals(3, summary.sourceCount)
     }
 
-    @Test fun linksWithTheSameTitleAndPageShowAsOneRowAndOtherPagesStaySeparate() {
+    @Test fun aSharedCitationAppearsInEachMatchingSearchAndCountsOnceInTheSavedSummary() {
+        val tagged = forecast.copy(url = forecast.url + "?utm_source=openai")
+        val summary = reopened(ReplyExtras(
+            webSearches = 4, sources = listOf(forecast, tagged, gauge),
+            searchDetails = listOf(
+                SearchDetail(listOf("river forecast"), listOf(forecast)),
+                SearchDetail(listOf("river level", "river forecast"), listOf(tagged, forecast)),
+                SearchDetail(listOf(" ", "gauge"), listOf(news, gauge, forecast)),
+                SearchDetail(listOf("river level", "flood warnings", "flood warnings"), emptyList()),
+            ),
+        ))
+        assertEquals(
+            listOf(
+                SearchGroup(listOf("river forecast"), listOf(forecast)),
+                SearchGroup(listOf("river level", "river forecast"), listOf(forecast)),
+                SearchGroup(listOf("gauge"), listOf(gauge, forecast)),
+            ),
+            summary.groups,
+        )
+        assertTrue(summary.cited.isEmpty())
+        assertEquals(listOf("flood warnings"), summary.otherQueries)
+        assertEquals(4, summary.count)
+        assertEquals(2, summary.sourceCount)
+    }
+
+    @Test fun aSearchWithNoQueryTextLeavesItsPagesUnderSourcesCited() {
+        val summary = searchSummary(ReplyExtras(
+            webSearches = 1, sources = listOf(forecast), searchDetails = listOf(SearchDetail(emptyList(), listOf(forecast))),
+        ))
+        assertTrue(summary.groups.isEmpty())
+        assertEquals(listOf(forecast), summary.cited)
+    }
+
+    @Test fun sameTitledLinksToOnePageKeepTheirOwnRowsUnlessTheyDifferOnlyByTheOpenAiTag() {
         val url = "https://science.nasa.gov/mission/mars-2020-perseverance/"
         val first = SourceLink("Mars 2020: Perseverance Rover - NASA Science", url + "?utm_source=openai")
-        val duplicate = first.copy(url = url + "?ICID=ref_fark&utm_source=openai")
-        val other = SourceLink("Landing day timeline - NASA Science", url + "?article=landing&utm_source=openai")
-        val summary = reopened(ReplyExtras(
-            webSearches = 1, sources = listOf(first, duplicate, other),
-            searchDetails = listOf(SearchDetail(listOf("Perseverance rover Mars landing date"), listOf(first, duplicate))),
-        ))
-        assertEquals(listOf(first, other), summary.pages)
-        assertEquals("출처 2개", summary.buttonLabel)
-    }
-
-    @Test fun listsCitedPagesOnceAndEachReportedQueryOnceInOrder() {
-        val first = SearchDetail(listOf("site:example.org river forecast", " gauge height "), listOf(forecast.copy(title = "Search result"), news))
-        val second = SearchDetail(listOf("gauge height", "", "gauge history"), listOf(gauge))
-        val summary = searchSummary(ReplyExtras(
-            webSearches = 2, sources = listOf(forecast, gauge, forecast), searchDetails = listOf(first, second),
-        ))
-        assertEquals(2, summary.count)
-        // A search result the answer did not cite (news) is not a row.
-        assertEquals(listOf(forecast, gauge), summary.pages)
-        assertEquals(listOf("site:example.org river forecast", "gauge height", "gauge history"), summary.queries)
+        val referral = first.copy(url = url + "?ICID=ref_fark&utm_source=openai")
+        val untagged = first.copy(url = url)
+        val catalog = SourceLink("Library catalog", "https://lib.example/catalog")
+        val pageTwo = catalog.copy(url = "https://lib.example/catalog?page=2")
+        val stationA = SourceLink("Forecast", "https://example.org/forecast?station=A&utm_source=openai")
+        val stationB = stationA.copy(url = "https://example.org/forecast?station=B&utm_source=openai")
+        val summary = reopened(ReplyExtras(webSearches = 1, sources = listOf(first, referral, untagged, catalog, pageTwo, stationA, stationB)))
+        // Only the tag OpenAI adds is ignored: a parameter that may select content keeps the link's own row.
+        assertEquals(listOf(first, referral, catalog, pageTwo, stationA, stationB), summary.cited)
+        assertEquals(6, summary.sourceCount)
     }
 
     @Test fun aSearchThatCitedNoPageStillOpensItsQueries() {
         val summary = searchSummary(ReplyExtras(webSearches = 1, searchDetails = listOf(SearchDetail(listOf("weather"), listOf(forecast)))))
-        assertTrue(summary.pages.isEmpty())
-        assertEquals(listOf("weather"), summary.queries)
+        assertEquals(0, summary.sourceCount)
+        assertEquals(listOf("weather"), summary.otherQueries)
         assertTrue(summary.hasDetails)
         assertEquals("웹 검색 1회", summary.buttonLabel)
+    }
+
+    @Test fun theSheetIsTitledSourcesCitedWhenNoCitedPageHasASearch() {
+        val grouped = searchSummary(ReplyExtras(
+            webSearches = 1, sources = listOf(forecast, gauge),
+            searchDetails = listOf(SearchDetail(listOf("river"), listOf(forecast))),
+        ))
+        // No search listed result URLs (as when the provider refuses to send them), so every citation is the answer's.
+        val answerLevel = searchSummary(ReplyExtras(
+            webSearches = 2, sources = listOf(forecast, gauge),
+            searchDetails = listOf(SearchDetail(listOf("river"), emptyList()), SearchDetail(listOf("gauge"), emptyList())),
+        ))
+        val queriesOnly = searchSummary(ReplyExtras(webSearches = 1, searchDetails = listOf(SearchDetail(listOf("river"), emptyList()))))
+        assertEquals(listOf(forecast, gauge), answerLevel.cited)
+        assertEquals(listOf("river", "gauge"), answerLevel.otherQueries)
+        val korean = Lang.korean
+        try {
+            Lang.korean = false
+            assertEquals("Sources", grouped.sheetTitle)
+            assertEquals("Sources cited", answerLevel.sheetTitle)
+            assertEquals("Searched for", queriesOnly.sheetTitle)
+            Lang.korean = true
+            assertEquals("출처", grouped.sheetTitle)
+            assertEquals("인용한 출처", answerLevel.sheetTitle)
+            assertEquals("검색어", queriesOnly.sheetTitle)
+        } finally {
+            Lang.korean = korean
+        }
     }
 
     @Test fun equivalentUrlsFromSavedRepliesAreOneRowAndDistinctFragmentsStaySeparate() {
@@ -69,7 +127,8 @@ class SearchSummaryTest {
             webSearches = 1, sources = listOf(first, titled, tomorrow),
             searchDetails = listOf(SearchDetail(listOf("river"), listOf(titled))),
         ))
-        assertEquals(listOf(first.copy(title = titled.title), tomorrow), summary.pages)
+        assertEquals(listOf(SearchGroup(listOf("river"), listOf(first.copy(title = titled.title)))), summary.groups)
+        assertEquals(listOf(tomorrow), summary.cited)
     }
 
     @Test fun legacyRepliesCanHaveJustACountOrJustCitations() {
@@ -79,19 +138,31 @@ class SearchSummaryTest {
         assertEquals("웹 검색 3회", countOnly.searchLabel)
         val citationsOnly = searchSummary(ReplyExtras(sources = listOf(forecast)))
         assertEquals(0, citationsOnly.count)
-        assertEquals(listOf(forecast), citationsOnly.pages)
-        assertTrue(citationsOnly.queries.isEmpty())
+        assertTrue(citationsOnly.groups.isEmpty())
+        assertEquals(listOf(forecast), citationsOnly.cited)
+        assertTrue(citationsOnly.otherQueries.isEmpty())
         assertEquals("출처 1개", citationsOnly.buttonLabel)
     }
 
-    @Test fun labelsInEnglish() {
+    @Test fun savedSummaryLabelsGiveBothCountsInEnglishAndKorean() {
+        val one = searchSummary(ReplyExtras(webSearches = 1, sources = listOf(forecast)))
+        val many = searchSummary(ReplyExtras(webSearches = 2, sources = listOf(forecast, gauge, news)))
+        val oneSource = searchSummary(ReplyExtras(webSearches = 2, sources = listOf(forecast)))
+        val countOnly = searchSummary(ReplyExtras(webSearches = 2))
+        val citationsOnly = searchSummary(ReplyExtras(sources = listOf(forecast)))
         val korean = Lang.korean
-        Lang.korean = false
         try {
-            assertEquals("1 web search", searchSummary(ReplyExtras(webSearches = 1)).searchLabel)
-            val summary = searchSummary(ReplyExtras(webSearches = 2, sources = listOf(forecast, gauge, news)))
-            assertEquals("2 web searches", summary.searchLabel)
-            assertEquals("Sources · 3", summary.buttonLabel)
+            Lang.korean = false
+            assertEquals("1 web search · 1 source cited", one.buttonLabel)
+            assertEquals("2 web searches · 3 sources cited", many.buttonLabel)
+            assertEquals("2 web searches · 1 source cited", oneSource.buttonLabel)
+            assertEquals("2 web searches", countOnly.buttonLabel)
+            assertEquals("Sources · 1", citationsOnly.buttonLabel)
+            Lang.korean = true
+            assertEquals("웹 검색 1회 · 출처 1개", one.buttonLabel)
+            assertEquals("웹 검색 2회 · 출처 3개", many.buttonLabel)
+            assertEquals("웹 검색 2회", countOnly.buttonLabel)
+            assertEquals("출처 1개", citationsOnly.buttonLabel)
         } finally {
             Lang.korean = korean
         }
@@ -100,7 +171,6 @@ class SearchSummaryTest {
     @Test fun reopenedSearchMatchesTheOpenAiTagAndPreservesOtherQueryParametersAndFragments() {
         val url = "https://example.org/forecast?station=a%26b&day=Sat&day=Sun"
         val result = SourceLink("Forecast", "$url#details")
-        // Another title, so the look-alike rule is not what joins the tagged link to the untagged one.
         val citation = SourceLink("Weekend forecast", "$url&utm_source=openai#details")
         val otherCitations = listOf(
             result.copy(url = "$url&utm_source=newsletter#details"),
@@ -108,13 +178,14 @@ class SearchSummaryTest {
             result.copy(url = "$url&utm_campaign=openai#details"),
             result.copy(url = "$url&utm_source=openai#outlook"),
             result.copy(url = "https://example.org/forecast?station=a%26b&day=Sun&utm_source=openai#details"),
-        ).mapIndexed { i, link -> link.copy(title = "Forecast ${i + 2}") } // distinct titles, so only URL matching is tested
+        )
         // The untagged address and its OpenAI-tagged form are one page: the first link and title are kept.
         val summary = reopened(ReplyExtras(
             webSearches = 1,
             sources = listOf(result, citation) + otherCitations,
             searchDetails = listOf(SearchDetail(listOf("Saturday and Sunday"), listOf(result))),
         ))
-        assertEquals(listOf(result) + otherCitations, summary.pages)
+        assertEquals(listOf(SearchGroup(listOf("Saturday and Sunday"), listOf(result))), summary.groups)
+        assertEquals(otherCitations, summary.cited)
     }
 }

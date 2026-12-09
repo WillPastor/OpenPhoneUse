@@ -40,51 +40,72 @@ import com.phoneuse.cards.SourceLink
 import com.phoneuse.chat.ReplyExtras
 import com.phoneuse.i18n.tr
 import com.phoneuse.model.Citation
+import com.phoneuse.model.citationUrlKey
 import com.phoneuse.model.indexByUrl
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** What a reply shows of its web searches: how many ran, the cited [pages] (one row each) and the reported [queries]. */
+/** One search's queries and the cited pages the provider listed among that search's results. */
+internal data class SearchGroup(val queries: List<String>, val pages: List<SourceLink>)
+
+/**
+ * A cited page can appear in several search [groups]. [sourceCount] counts its address once across the reply.
+ * [cited] holds pages without a query group, and [otherQueries] holds the remaining search phrases.
+ */
 internal data class SearchSummary(
     val count: Int,
-    val pages: List<SourceLink>,
-    val queries: List<String>,
+    val sourceCount: Int,
+    val groups: List<SearchGroup>,
+    val cited: List<SourceLink>,
+    val otherQueries: List<String>,
 ) {
     /** Whether there is anything for the sheet to list. */
-    val hasDetails: Boolean get() = pages.isNotEmpty() || queries.isNotEmpty()
+    val hasDetails: Boolean get() = sourceCount > 0 || otherQueries.isNotEmpty()
 
     val searchLabel: String get() = tr(if (count == 1) "1 web search" else "$count web searches", "웹 검색 ${count}회")
 
-    /** The button under the answer; a search that cited no page is labelled by its count. */
-    val buttonLabel: String get() = if (pages.isEmpty()) searchLabel else tr("Sources · ${pages.size}", "출처 ${pages.size}개")
-}
+    /** The queries alone when no page was cited; "Sources cited" when no search is known to have found a cited page. */
+    val sheetTitle: String
+        get() = when {
+            sourceCount == 0 -> tr("Searched for", "검색어")
+            groups.isEmpty() -> tr("Sources cited", "인용한 출처")
+            else -> tr("Sources", "출처")
+        }
 
-/**
- * Two links to one page that a reader cannot tell apart in the list: the same title and address, where one only has
- * query parameters the other lacks (a referral tag). Links whose parameters differ in value are different pages.
- */
-private fun SourceLink.looksLike(other: SourceLink): Boolean {
-    if (title != other.title) return false
-    val a = url.toHttpUrlOrNull() ?: return false
-    val b = other.url.toHttpUrlOrNull() ?: return false
-    if (a.newBuilder().query(null).build() != b.newBuilder().query(null).build()) return false
-    val mine = a.encodedQuery?.split('&').orEmpty()
-    val theirs = b.encodedQuery?.split('&').orEmpty()
-    return mine.containsAll(theirs) || theirs.containsAll(mine)
+    val buttonLabel: String
+        get() {
+            if (sourceCount == 0) return searchLabel
+            if (count == 0) return tr("Sources · $sourceCount", "출처 ${sourceCount}개")
+            val sources = tr(if (sourceCount == 1) "1 source cited" else "$sourceCount sources cited", "출처 ${sourceCount}개")
+            return "$searchLabel · $sources"
+        }
 }
 
 internal fun searchSummary(extras: ReplyExtras): SearchSummary {
-    // One row per cited address (matched by citationUrlKey); look-alike links show as one row, with the first link.
-    val pages = mutableListOf<SourceLink>()
-    for (page in extras.sources.map { Citation(it.title, it.url) }.indexByUrl().values) {
-        val link = SourceLink(page.title, page.url)
-        if (pages.none { it.looksLike(link) }) pages += link
+    // All groups use the same title and tap target for a given cited address.
+    val pages = extras.sources.map { Citation(it.title, it.url) }.indexByUrl().mapValues { (_, page) -> SourceLink(page.title, page.url) }
+    val groupedUrls = mutableSetOf<String>()
+    val shownQueries = mutableSetOf<String>()
+    val groups = mutableListOf<SearchGroup>()
+    val searchesWithoutPages = mutableListOf<List<String>>()
+    for (search in extras.searchDetails) {
+        val queries = search.queries.map(String::trim).filter(String::isNotEmpty).distinct()
+        val found = search.sources.map { it.url.citationUrlKey() }.filter(pages::containsKey).distinct()
+        if (queries.isEmpty() || found.isEmpty()) {
+            searchesWithoutPages += queries
+            continue
+        }
+        groupedUrls += found
+        shownQueries += queries
+        groups += SearchGroup(queries, found.map(pages::getValue))
     }
     return SearchSummary(
         count = maxOf(extras.webSearches, extras.searchDetails.size),
-        pages = pages,
-        queries = extras.searchDetails.flatMap { it.queries }.map(String::trim).filter(String::isNotEmpty).distinct(),
+        sourceCount = pages.size,
+        groups = groups,
+        cited = pages.filterKeys { it !in groupedUrls }.values.toList(),
+        otherQueries = searchesWithoutPages.flatten().distinct().filterNot { it in shownQueries },
     )
 }
 
@@ -98,11 +119,11 @@ internal fun SearchLine(summary: SearchSummary) {
     }
 }
 
-/** "Sources · 3" under a saved answer; a tap opens the sheet with the cited pages and the reported queries. */
+/** Opens the cited pages and reported queries for a saved answer. */
 @Composable
 internal fun SourcesButton(summary: SearchSummary, onCardAction: (CardAction) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val clickLabel = if (summary.pages.isEmpty()) tr("Show search queries", "검색어 보기") else tr("Show sources", "출처 보기")
+    val clickLabel = if (summary.sourceCount == 0) tr("Show search queries", "검색어 보기") else tr("Show sources", "출처 보기")
     Row(
         Modifier
             .heightIn(min = 48.dp)
@@ -132,21 +153,23 @@ private fun SourcesSheet(summary: SearchSummary, onCardAction: (CardAction) -> U
         },
     ) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp).verticalScroll(rememberScrollState())) {
-            val searchedFor = tr("Searched for", "검색어")
+            SheetTitle(summary.sheetTitle)
             // With no cited page the sheet is the queries alone.
-            if (summary.pages.isEmpty()) {
-                SheetTitle(searchedFor)
-            } else {
-                SheetTitle(tr("Sources", "출처"))
-                for (page in summary.pages) SourceRow(page, onCardAction)
-                if (summary.queries.isNotEmpty()) {
-                    Text(
-                        searchedFor, Modifier.semantics { heading() }.padding(start = 4.dp, top = 14.dp, bottom = 4.dp),
-                        fontSize = 12.5.sp, color = pu.textSub,
-                    )
+            if (summary.sourceCount > 0) {
+                for (group in summary.groups) {
+                    QueryHeading(group.queries)
+                    for (page in group.pages) SourceRow(page, onCardAction)
+                }
+                if (summary.cited.isNotEmpty()) {
+                    // Pages no search is known to have found; the sheet's title names them when that holds for all.
+                    if (summary.groups.isNotEmpty()) SectionHeading(tr("Sources cited", "인용한 출처"))
+                    for (page in summary.cited) SourceRow(page, onCardAction)
+                }
+                if (summary.otherQueries.isNotEmpty()) {
+                    SectionHeading(if (summary.groups.isEmpty()) tr("Searched for", "검색어") else tr("Other searches", "다른 검색어"))
                 }
             }
-            for (query in summary.queries) {
+            for (query in summary.otherQueries) {
                 Text(query, Modifier.padding(horizontal = 4.dp, vertical = 4.dp), fontSize = 13.5.sp, lineHeight = 19.sp, color = pu.text2)
             }
         }
@@ -156,6 +179,25 @@ private fun SourcesSheet(summary: SearchSummary, onCardAction: (CardAction) -> U
 @Composable
 private fun SheetTitle(text: String) {
     Text(text, Modifier.semantics { heading() }.padding(start = 4.dp, bottom = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = pu.text)
+}
+
+@Composable
+private fun SectionHeading(text: String) {
+    Text(text, Modifier.semantics { heading() }.padding(start = 4.dp, top = 14.dp, bottom = 4.dp), fontSize = 12.5.sp, color = pu.textSub)
+}
+
+/** A search's queries above the pages it found, read as one heading. */
+@Composable
+private fun QueryHeading(queries: List<String>) {
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() }.padding(start = 4.dp, top = 14.dp, bottom = 4.dp),
+    ) {
+        Icon(PuIcons.Search, null, tint = pu.textSub, modifier = Modifier.padding(top = 2.dp).size(14.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            for (query in queries) Text(query, fontSize = 12.5.sp, lineHeight = 17.sp, color = pu.textSub)
+        }
+    }
 }
 
 /** One cited page: the site, then the page title in bold. The whole row opens the page. */

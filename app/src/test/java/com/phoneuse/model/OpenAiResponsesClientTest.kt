@@ -1,5 +1,7 @@
 package com.phoneuse.model
 
+import com.phoneuse.app.RunWebSearch
+import com.phoneuse.chat.SearchDetail
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -442,6 +444,61 @@ class OpenAiResponsesClientTest {
         assertEquals(listOf("web_search_call.action.sources"), bodyOf(server.takeRequest())["include"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 
+    private fun includes(req: okhttp3.mockwebserver.RecordedRequest) = bodyOf(req)["include"]?.jsonArray?.map { it.jsonPrimitive.content }
+
+    @Test fun aModelWithoutEncryptedReasoningKeepsSearchSources() = runBlocking {
+        val error = """{"error":{"message":"Encrypted content is not supported with this model.","type":"invalid_request_error","param":"include","code":null}}"""
+        server.enqueue(MockResponse().setResponseCode(400).setBody(error))
+        server.enqueue(ok())
+        server.enqueue(ok())
+        val a = auth("/inc1/")
+        val options = ModelOptions("m-inc1", false, "low", webSearch = true)
+        optionsClient(options, a).next("i", emptyList(), emptyList())
+        optionsClient(options, a).next("i", emptyList(), emptyList())
+        assertEquals(3, server.requestCount)
+        assertEquals(listOf("reasoning.encrypted_content", "web_search_call.action.sources"), includes(server.takeRequest()))
+        repeat(2) { assertEquals(listOf("web_search_call.action.sources"), includes(server.takeRequest())) }
+    }
+
+    @Test fun anErrorListingBothValuesWithoutAnIndexDropsReasoningWhenSearchIsOff() = runBlocking {
+        val error = """{"error":{"message":"Invalid value: 'reasoning.encrypted_content'. Supported values are: 'message.output_text.logprobs' and 'web_search_call.action.sources'."}}"""
+        server.enqueue(MockResponse().setResponseCode(400).setBody(error))
+        server.enqueue(ok())
+        optionsClient(ModelOptions("m-inc2", false, "low"), auth("/inc2/")).next("i", emptyList(), emptyList())
+        assertEquals(listOf("reasoning.encrypted_content"), includes(server.takeRequest()))
+        assertNull(includes(server.takeRequest()))
+    }
+
+    @Test fun whenBothIncludeValuesHadToGoOnlyTheLastIsRemembered() = runBlocking {
+        val error = """{"error":{"message":"bad include","param":"include"}}"""
+        server.enqueue(MockResponse().setResponseCode(400).setBody(error))
+        server.enqueue(MockResponse().setResponseCode(400).setBody(error))
+        server.enqueue(ok())
+        server.enqueue(ok())
+        val a = auth("/inc3/")
+        val options = ModelOptions("m-inc3", false, "low", webSearch = true)
+        optionsClient(options, a).next("i", emptyList(), emptyList())
+        optionsClient(options, a).next("i", emptyList(), emptyList())
+        assertEquals(listOf("reasoning.encrypted_content", "web_search_call.action.sources"), includes(server.takeRequest()))
+        assertEquals(listOf("web_search_call.action.sources"), includes(server.takeRequest()))
+        assertNull(includes(server.takeRequest()))
+        // Reasoning was blamed first and is tried again; search sources, the value that had to go, stay off.
+        assertEquals(listOf("reasoning.encrypted_content"), includes(server.takeRequest()))
+    }
+
+    @Test fun thePlanRoutesUnsupportedIncludeLeavesTheFieldOut() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400)
+            .setBody("""{"error":{"code":"subscription_sharing_unsupported_capability","param":"include","message":"x"}}"""))
+        server.enqueue(ok())
+        server.enqueue(ok())
+        val a = auth("/inc4/")
+        val options = ModelOptions("m-inc4", false, "low", webSearch = true)
+        optionsClient(options, a).next("i", emptyList(), emptyList())
+        optionsClient(options, a).next("i", emptyList(), emptyList())
+        assertEquals(2, includes(server.takeRequest())?.size)
+        repeat(2) { assertNull(includes(server.takeRequest())) }
+    }
+
     @Test fun anEmptyFinalOutputTakesSearchesAndTheirResultUrlsFromTheStreamedItems() = runBlocking {
         val search = """{"type":"web_search_call","id":"ws_1","action":{"type":"search","query":"hours","sources":[{"type":"url","url":"https://a.example/x"}]}}"""
         val opened = """{"type":"web_search_call","id":"ws_2","action":{"type":"open_page","url":"https://a.example/x"}}"""
@@ -462,6 +519,42 @@ class OpenAiResponsesClientTest {
         assertEquals(expected, searches)
         assertEquals(expected, turn.searches)
         assertEquals(listOf(Citation("A", "https://a.example/x")), turn.citations)
+    }
+
+    @Test fun resultUrlsOnlyAStreamedSearchItemListsStillPlaceTheCitedPageUnderThatSearch() = runBlocking {
+        // The search is reported when it is added; only its done item lists result URLs, and the final output
+        // carries the answer alone.
+        val added = """{"type":"web_search_call","id":"ws_1","status":"in_progress","action":{"type":"search","query":"hours"}}"""
+        val done = """{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"hours","sources":[{"type":"url","url":"https://a.example/x"}]}}"""
+        val message = """{"type":"message","content":[{"type":"output_text","text":"Answer","annotations":[{"type":"url_citation","url":"https://a.example/x?utm_source=openai","title":"A"}]}]}"""
+        server.enqueue(sse(
+            "response.output_item.added" to """{"type":"response.output_item.added","output_index":0,"item":$added}""",
+            "response.output_item.done" to """{"type":"response.output_item.done","output_index":0,"item":$done}""",
+            "response.output_item.done" to """{"type":"response.output_item.done","output_index":1,"item":$message}""",
+            completed("""{"output":[$message]}"""),
+        ))
+        val run = RunWebSearch()
+        val reported = mutableListOf<WebSearchCall>()
+        val turn = client().next("i", emptyList(), emptyList(), {}, { reported += it; run.searching(it) })
+        // Reported once, so the overlay shows one line for it.
+        assertEquals(listOf(WebSearchCall("ws_1", listOf("hours"))), reported)
+        assertEquals(listOf(WebSearchCall("ws_1", listOf("hours"), listOf(Citation("a.example", "https://a.example/x")))), turn.searches)
+        run.completed(turn.searches, turn.citations)
+        val saved = run.snapshot()
+        assertEquals(1, saved.webSearches)
+        assertEquals(1, saved.sources.size)
+        assertEquals(listOf(SearchDetail(listOf("hours"), saved.sources)), saved.searchDetails)
+    }
+
+    @Test fun resultUrlsTheFinalSearchItemLeavesOutAreTakenFromItsStreamedItem() = runBlocking {
+        val done = """{"type":"web_search_call","id":"ws_1","action":{"type":"search","query":"hours","sources":[{"type":"url","url":"https://a.example/x"}]}}"""
+        val bare = """{"type":"web_search_call","id":"ws_1","action":{"type":"search","query":"hours"}}"""
+        server.enqueue(sse(
+            "response.output_item.done" to """{"type":"response.output_item.done","output_index":0,"item":$done}""",
+            completed("""{"output":[$bare]}"""),
+        ))
+        val turn = client().next("i", emptyList(), emptyList(), {}, {})
+        assertEquals(listOf(WebSearchCall("ws_1", listOf("hours"), listOf(Citation("a.example", "https://a.example/x")))), turn.searches)
     }
 
     @Test fun aCitationOnACompletedStreamItemIsKeptWhenTheFinalOutputLeavesItOut() = runBlocking {
