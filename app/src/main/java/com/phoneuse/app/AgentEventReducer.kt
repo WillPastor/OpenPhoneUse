@@ -2,6 +2,7 @@ package com.phoneuse.app
 
 import com.phoneuse.i18n.tr
 import com.phoneuse.agent.AgentEvent
+import com.phoneuse.model.WebSearchCall
 import com.phoneuse.overlay.AgentPhase
 import com.phoneuse.overlay.AgentUiState
 
@@ -20,7 +21,7 @@ fun reduce(state: AgentUiState, event: AgentEvent): AgentUiState = when (event) 
     is AgentEvent.Log -> withLine(state, event.text)
     is AgentEvent.Usage -> state
     is AgentEvent.Card -> state
-    is AgentEvent.Searching -> withLine(state, tr("Web search", "웹 검색") + (event.call.queries.firstOrNull()?.let { ": $it" } ?: ""))
+    is AgentEvent.Searching -> withLine(state, searchLine(event.call))
     is AgentEvent.Sources -> state
     is AgentEvent.Remembered -> withLine(state, tr("Remembered: ${event.memory.text}", "기억: ${event.memory.text}"))
     is AgentEvent.Forgot -> withLine(state, tr("Forgot: ${event.memory.text}", "기억 지움: ${event.memory.text}"))
@@ -32,3 +33,8 @@ fun reduce(state: AgentUiState, event: AgentEvent): AgentUiState = when (event) 
     is AgentEvent.Failed -> withLine(state.copy(phase = AgentPhase.IDLE, card = null), tr("Failed: ${event.message}", "실패: ${event.message}"))
     AgentEvent.Cancelled -> withLine(state.copy(phase = AgentPhase.IDLE, card = null), tr("Stopped", "중단됨"))
 }
+
+/** A search shows its first query. Opening a page or finding text in it is not counted as a search, so it says so. */
+private fun searchLine(call: WebSearchCall): String =
+    if (!call.isSearch) tr("Read a web page", "웹 페이지 확인")
+    else tr("Web search", "웹 검색") + (call.queries.firstOrNull()?.let { ": $it" } ?: "")

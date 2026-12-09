@@ -1,6 +1,8 @@
 package com.phoneuse.app
 
 import com.phoneuse.agent.AgentEvent
+import com.phoneuse.i18n.Lang
+import com.phoneuse.model.WebSearchCall
 import com.phoneuse.overlay.AgentPhase
 import com.phoneuse.overlay.AgentUiState
 import org.junit.Assert.assertEquals
@@ -52,6 +54,25 @@ class AgentEventReducerTest {
     @Test fun terminalEventClearsCard() {
         val s = reduce(start.copy(card = com.phoneuse.overlay.DockCard.HandOff("x", 1)), AgentEvent.Finished("k"))
         assertEquals(null, s.card)
+    }
+
+    @Test fun aSearchShowsItsQueryAndAPageOpenIsNotCalledASearch() {
+        val search = AgentEvent.Searching(WebSearchCall("ws_1", listOf("Old Faithful", "geyser")))
+        val bare = AgentEvent.Searching(WebSearchCall("ws_2", emptyList()))
+        val opened = AgentEvent.Searching(WebSearchCall("ws_3", emptyList(), isSearch = false))
+        val korean = Lang.korean
+        try {
+            Lang.korean = false
+            assertEquals("Web search: Old Faithful", reduce(start, search).lines.last())
+            assertEquals("Web search", reduce(start, bare).lines.last())
+            assertEquals("Read a web page", reduce(start, opened).lines.last())
+            Lang.korean = true
+            assertEquals("웹 검색: Old Faithful", reduce(start, search).lines.last())
+            assertEquals("웹 검색", reduce(start, bare).lines.last())
+            assertEquals("웹 페이지 확인", reduce(start, opened).lines.last())
+        } finally {
+            Lang.korean = korean
+        }
     }
 
     @Test fun cancelledGoesIdleWithStoppedLine() {
