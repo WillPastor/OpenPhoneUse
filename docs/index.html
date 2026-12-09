@@ -1774,7 +1774,9 @@ footer .disc { width: 100%; font-size: 12.5px; color: rgba(255, 255, 255, .35); 
           `<p><b>Saturday day out</b></p>`,
           `<ul><li><b>10:00</b> Gyeongbokgung Palace</li><li><b>12:30</b> Lunch around Gwanghwamun</li><li><b>14:00</b> Insadong tea house</li><li><b>16:00</b> National Museum of Korea, if it rains</li></ul>`,
           `<p>Bring an umbrella and check again Friday night.</p>`];
-        for (let i = 1; i <= ans.length; i++) { if (me.dead) return; T.chat(chatHead(u, stepsDone(1, 'Search: Seoul weekend forecast') + `<div class="a-srch">${ic('search', 14)}1 web search</div><div class="a-ans">${ans.slice(0, i).join('')}</div>`)); await wait(520); }
+        const srch = `<div class="a-srch">${ic('search', 14)}1 web search</div>`;
+        // The count sits above the answer while it streams and under it once it is finished.
+        for (let i = 1; i <= ans.length; i++) { if (me.dead) return; const done = i === ans.length; T.chat(chatHead(u, stepsDone(1, 'Search: Seoul weekend forecast') + (done ? '' : srch) + `<div class="a-ans">${ans.slice(0, i).join('')}</div>` + (done ? srch : ''))); await wait(520); }
         T.composer('Message or task');
       },
     };

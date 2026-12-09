@@ -149,11 +149,7 @@ fun MessageList(
                     // The runner may clear its live rows before the database publishes the saved reply.
                     val panelState = rememberSaveableStateHolder()
                     if (steps.isNotEmpty()) panelState.SaveableStateProvider("steps") { StepsPanel(steps, live = m == null) }
-                    val searches = m?.extras ?: liveWebSearch
-                    if (searches.webSearches > 0 || searches.sources.isNotEmpty() || searches.searchDetails.isNotEmpty()) {
-                        panelState.SaveableStateProvider("web-search") { WebSearchPanel(searches, onCardAction) }
-                    }
-                    if (m == null) LiveAnswer(streaming)
+                    if (m == null) LiveAnswer(streaming, liveWebSearch)
                     else AssistantMessage(m, onCardAction, memoryIds, onForgetMemory, onOpenMemory, memoryTexts, onRestoreMemory, paneCardKey, superseded)
                 }
             }
@@ -305,6 +301,9 @@ private fun AssistantMessage(
         val action = if (com.phoneuse.cards.CardStaleness.promptsAllowed(superseded, m.id, i)) onCardAction else olderCardAction
         if (key != paneCardKey) ResultCard(card, action, Modifier.padding(top = 4.dp), stateKey = key)
     }
+    // Web search: the cited pages and reported queries open from under the answer; a bare count is a plain line.
+    val search = remember(m.extras) { searchSummary(m.extras) }
+    if (search.hasDetails) SourcesButton(search, onCardAction) else if (search.count > 0) SearchLine(search)
     m.extras.notice?.takeIf { it.isNotBlank() }?.let { NoticeLine(it) }
 }
 
@@ -526,7 +525,10 @@ private fun StepLine(step: StepLog) {
 
 /** Streamed content below the live step panel. */
 @Composable
-private fun LiveAnswer(streaming: String) {
+private fun LiveAnswer(streaming: String, webSearch: ReplyExtras) {
+    // Queries and cited pages open from the saved reply; until then the count shows that a search ran.
+    val search = remember(webSearch) { searchSummary(webSearch) }
+    if (search.count > 0) SearchLine(search)
     if (streaming.isNotBlank()) MarkdownText(Markdown.withoutOpenLink(streaming), Modifier.fillMaxWidth(), color = pu.text2)
     ThinkingDots()
 }

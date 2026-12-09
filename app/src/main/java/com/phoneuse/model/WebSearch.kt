@@ -115,11 +115,14 @@ object WebSearch {
 
     private val MARK = Regex("\uE200[^\uE200\uE201]*(?:\uE201|$)|[\uE200-\uE2FF]")
 
+    private val WHITESPACE = Regex("""\s+""")
+
     internal fun link(page: JsonObject): Citation? {
         val url = page.string("url")?.trim() ?: return null
         if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return null
         val host = url.toHttpUrlOrNull()?.host ?: return null
-        val title = page.string("title")?.trim()?.takeIf(String::isNotEmpty) ?: host.removePrefix("www.")
+        // A provider's title for a PDF can be a piece of the page's text, line breaks included: keep it on one line.
+        val title = page.string("title")?.replace(WHITESPACE, " ")?.trim()?.takeIf(String::isNotEmpty) ?: host.removePrefix("www.")
         return Citation(title, url)
     }
 

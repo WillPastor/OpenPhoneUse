@@ -42,6 +42,12 @@ class WebSearchTest {
         )
     }
 
+    @Test fun aTitleWithLineBreaksIsKeptOnOneLine() {
+        // What a provider sent as the title of a PDF: a piece of the page's text.
+        val page = obj("""{"type":"url_citation","url":"https://example.org/55_Fujisan.pdf#page=7","title":"(55. Fujisan)\n\n- Eruption of 1707\n\nTable 55-1 "}""")
+        assertEquals(Citation("(55. Fujisan) - Eruption of 1707 Table 55-1", "https://example.org/55_Fujisan.pdf#page=7"), WebSearch.link(page))
+    }
+
     @Test fun equivalentSearchResultsKeepTheFirstUrlAndDistinctDestinationsStaySeparate() {
         val first = "http://Museum.example:80/Hours?day=Sat#entry"
         val equivalent = "http://museum.example/Hours?day=Sat#entry"

@@ -222,6 +222,8 @@ class OpenAiResponsesClient(
         private val reported = HashSet<String>()
         /** Items from `output_item.done`, in order: a stream may complete with an empty `output`. */
         val doneItems = ArrayList<JsonElement>()
+        /** Pages from `output_text.annotation.added` events, in order. */
+        val cited = ArrayList<Citation>()
         val startedNs = System.nanoTime()
         var firstByteNs = 0L
         var firstOutputNs = 0L
@@ -309,8 +311,15 @@ class OpenAiResponsesClient(
                 item?.let(WebSearch::parseCall)?.let { listener.search(it, done = type == "response.output_item.done") }
                 if (item != null && type == "response.output_item.done") listener.doneItems += item
             }
-            "response.completed" -> return parse(event.data, listener.doneItems)
-            "response.incomplete" -> return incomplete(event.data, listener.doneItems)
+            // A citation the model writes in a function call's arguments (the answer it passes to finish) is reported
+            // only by this event: the call's item has no annotations.
+            "response.output_text.annotation.added" -> runCatching {
+                json.parseToJsonElement(event.data).jsonObject["annotation"] as? JsonObject
+            }.getOrNull()
+                ?.takeIf { (it["type"] as? JsonPrimitive)?.contentOrNull == "url_citation" }
+                ?.let(WebSearch::link)?.let { listener.cited += it }
+            "response.completed" -> return parse(event.data, listener.doneItems, listener.cited)
+            "response.incomplete" -> return incomplete(event.data, listener.doneItems, listener.cited)
             "response.failed", "error" -> {
                 val err = failureError(event.data)
                 val message = (err?.get("message") as? JsonPrimitive)?.contentOrNull ?: event.data.take(ERROR_BODY_LIMIT)
@@ -333,7 +342,7 @@ class OpenAiResponsesClient(
      * any other reason (a content filter, ...) or nothing usable is a final error: the same request would stop the
      * same way, so it is not retried.
      */
-    private fun incomplete(data: String, streamed: List<JsonElement>): ModelTurn {
+    private fun incomplete(data: String, streamed: List<JsonElement>, cited: List<Citation>): ModelTurn {
         val reason = try {
             val response = json.parseToJsonElement(data).jsonObject["response"] as? JsonObject
             ((response?.get("incomplete_details") as? JsonObject)?.get("reason") as? JsonPrimitive)?.contentOrNull
@@ -341,14 +350,17 @@ class OpenAiResponsesClient(
             null
         } ?: "unknown"
         if (reason == "max_output_tokens") {
-            val turn = try { parse(data, streamed) } catch (e: ModelException) { null }
+            val turn = try { parse(data, streamed, cited) } catch (e: ModelException) { null }
             if (turn != null && (turn.text != null || turn.calls.isNotEmpty())) return turn
         }
         throw ModelException(200, "The model stopped early ($reason)", code = "incomplete:$reason", retryable = false, failure = ModelFailure.STOPPED_EARLY)
     }
 
-    /** [data] is the `response.completed` event payload; [streamed] stands in when its `output` is empty. */
-    private fun parse(data: String, streamed: List<JsonElement>): ModelTurn {
+    /**
+     * [data] is the `response.completed` event payload; [streamed] stands in when its `output` is empty. [cited] are
+     * the pages the stream's annotation events named.
+     */
+    private fun parse(data: String, streamed: List<JsonElement>, cited: List<Citation>): ModelTurn {
         try {
             val root = json.parseToJsonElement(data).jsonObject.getValue("response").jsonObject
             val text = StringBuilder()
@@ -385,7 +397,7 @@ class OpenAiResponsesClient(
             // Each search item carries its result URLs when the request asked for them (SEARCH_SOURCES).
             val searches = output.mapNotNull { (it as? JsonObject)?.let(WebSearch::parseCall) }
             // A citation on a completed stream item is kept even when the final output leaves it out.
-            val citations = WebSearch.citations(JsonArray(streamed + output))
+            val citations = (WebSearch.citations(JsonArray(streamed + output)) + cited).withUniqueUrls()
             return ModelTurn(if (hasText) text.toString() else null, calls, usage, citations, reasoning = reasoning, searches = searches)
         } catch (e: Exception) {
             throw ModelException(200, "Failed to parse response: ${e.message}", failure = ModelFailure.BAD_RESPONSE)

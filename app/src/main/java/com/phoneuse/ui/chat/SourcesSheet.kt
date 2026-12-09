@@ -1,0 +1,179 @@
+package com.phoneuse.ui.chat
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.phoneuse.cards.CardAction
+import com.phoneuse.cards.SourceLink
+import com.phoneuse.chat.ReplyExtras
+import com.phoneuse.i18n.tr
+import com.phoneuse.model.Citation
+import com.phoneuse.model.indexByUrl
+import com.phoneuse.ui.theme.PuIcons
+import com.phoneuse.ui.theme.pu
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** What a reply shows of its web searches: how many ran, the cited [pages] (one row each) and the reported [queries]. */
+internal data class SearchSummary(
+    val count: Int,
+    val pages: List<SourceLink>,
+    val queries: List<String>,
+) {
+    /** Whether there is anything for the sheet to list. */
+    val hasDetails: Boolean get() = pages.isNotEmpty() || queries.isNotEmpty()
+
+    val searchLabel: String get() = tr(if (count == 1) "1 web search" else "$count web searches", "웹 검색 ${count}회")
+
+    /** The button under the answer; a search that cited no page is labelled by its count. */
+    val buttonLabel: String get() = if (pages.isEmpty()) searchLabel else tr("Sources · ${pages.size}", "출처 ${pages.size}개")
+}
+
+/**
+ * Two links to one page that a reader cannot tell apart in the list: the same title and address, where one only has
+ * query parameters the other lacks (a referral tag). Links whose parameters differ in value are different pages.
+ */
+private fun SourceLink.looksLike(other: SourceLink): Boolean {
+    if (title != other.title) return false
+    val a = url.toHttpUrlOrNull() ?: return false
+    val b = other.url.toHttpUrlOrNull() ?: return false
+    if (a.newBuilder().query(null).build() != b.newBuilder().query(null).build()) return false
+    val mine = a.encodedQuery?.split('&').orEmpty()
+    val theirs = b.encodedQuery?.split('&').orEmpty()
+    return mine.containsAll(theirs) || theirs.containsAll(mine)
+}
+
+internal fun searchSummary(extras: ReplyExtras): SearchSummary {
+    // One row per cited address (matched by citationUrlKey); look-alike links show as one row, with the first link.
+    val pages = mutableListOf<SourceLink>()
+    for (page in extras.sources.map { Citation(it.title, it.url) }.indexByUrl().values) {
+        val link = SourceLink(page.title, page.url)
+        if (pages.none { it.looksLike(link) }) pages += link
+    }
+    return SearchSummary(
+        count = maxOf(extras.webSearches, extras.searchDetails.size),
+        pages = pages,
+        queries = extras.searchDetails.flatMap { it.queries }.map(String::trim).filter(String::isNotEmpty).distinct(),
+    )
+}
+
+/** "1 web search": above the answer while a run is live, and under a saved answer that has nothing to list. */
+@Composable
+internal fun SearchLine(summary: SearchSummary) {
+    Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        Icon(PuIcons.Search, null, tint = pu.textSub, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(summary.searchLabel, fontSize = 13.5.sp, color = pu.textSub)
+    }
+}
+
+/** "Sources · 3" under a saved answer; a tap opens the sheet with the cited pages and the reported queries. */
+@Composable
+internal fun SourcesButton(summary: SearchSummary, onCardAction: (CardAction) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val clickLabel = if (summary.pages.isEmpty()) tr("Show search queries", "검색어 보기") else tr("Show sources", "출처 보기")
+    Row(
+        Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClickLabel = clickLabel) { open = true }
+            .padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PuIcons.Search, null, tint = pu.textSub, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(summary.buttonLabel, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = pu.text2)
+    }
+    if (open) SourcesSheet(summary, onCardAction) { open = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SourcesSheet(summary: SearchSummary, onCardAction: (CardAction) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = pu.surface,
+        scrimColor = pu.scrim,
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 10.dp).size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(pu.inputBorder))
+        },
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp).verticalScroll(rememberScrollState())) {
+            val searchedFor = tr("Searched for", "검색어")
+            // With no cited page the sheet is the queries alone.
+            if (summary.pages.isEmpty()) {
+                SheetTitle(searchedFor)
+            } else {
+                SheetTitle(tr("Sources", "출처"))
+                for (page in summary.pages) SourceRow(page, onCardAction)
+                if (summary.queries.isNotEmpty()) {
+                    Text(
+                        searchedFor, Modifier.semantics { heading() }.padding(start = 4.dp, top = 14.dp, bottom = 4.dp),
+                        fontSize = 12.5.sp, color = pu.textSub,
+                    )
+                }
+            }
+            for (query in summary.queries) {
+                Text(query, Modifier.padding(horizontal = 4.dp, vertical = 4.dp), fontSize = 13.5.sp, lineHeight = 19.sp, color = pu.text2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetTitle(text: String) {
+    Text(text, Modifier.semantics { heading() }.padding(start = 4.dp, bottom = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = pu.text)
+}
+
+/** One cited page: the site, then the page title in bold. The whole row opens the page. */
+@Composable
+private fun SourceRow(source: SourceLink, onCardAction: (CardAction) -> Unit) {
+    val url = remember(source.url) { source.url.toHttpUrlOrNull() }
+    val site = url?.host.orEmpty().removePrefix("www.")
+    // Providers sometimes return just the URL or domain in place of a page title.
+    val title = source.title.takeUnless { it.isBlank() || it == source.url || it.removePrefix("www.").equals(site, ignoreCase = true) }
+    val link = if (url == null) Modifier else Modifier.clickable(
+        role = Role.Button,
+        onClickLabel = tr("Open source", "출처 열기"),
+    ) { onCardAction(CardAction.OpenUrl(url.toString())) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(link).heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (title != null && site.isNotEmpty()) Text(site, fontSize = 12.sp, color = pu.textSub)
+        Text(title ?: site.ifEmpty { source.url }, fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = pu.text)
+    }
+}

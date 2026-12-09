@@ -476,6 +476,38 @@ class OpenAiResponsesClientTest {
         assertEquals(listOf(Citation("A", "https://a.example/x")), turn.citations)
     }
 
+    private fun annotationAdded(annotation: String) =
+        "response.output_text.annotation.added" to """{"type":"response.output_text.annotation.added","output_index":0,"annotation":$annotation}"""
+
+    @Test fun aCitationInAFunctionCallsArgumentsIsTakenFromItsAnnotationEvent() = runBlocking {
+        // An answer passed to finish: the provider names each cited page in an event, and the call's item has no annotations.
+        val call = """{"type":"function_call","id":"fc_1","call_id":"c1","name":"finish","arguments":"{}"}"""
+        server.enqueue(sse(
+            annotationAdded("""{"type":"url_citation","start_index":12,"end_index":30,"url":"https://a.example/x","title":"A"}"""),
+            annotationAdded("""{"type":"url_citation","start_index":40,"end_index":58,"url":"https://b.example/doc.pdf","title":""}"""),
+            annotationAdded("""{"type":"url_citation","start_index":60,"end_index":78,"url":"https://a.example/x","title":"A"}"""),
+            annotationAdded("""{"type":"file_citation","file_id":"file_1","index":3}"""),
+            "response.output_text.annotation.added" to "not json",
+            "response.output_item.done" to """{"type":"response.output_item.done","output_index":0,"item":$call}""",
+            completed("""{"output":[]}"""),
+        ))
+        val turn = client().next("i", emptyList(), emptyList(), {}, {})
+        assertEquals(listOf("finish"), turn.calls.map { it.name })
+        assertEquals(listOf(Citation("A", "https://a.example/x"), Citation("b.example", "https://b.example/doc.pdf")), turn.citations)
+    }
+
+    @Test fun aCitationReportedByBothAnEventAndItsMessageItemIsListedOnce() = runBlocking {
+        val annotation = """{"type":"url_citation","url":"https://a.example/x","title":"A"}"""
+        val message = """{"type":"message","id":"msg_1","content":[{"type":"output_text","text":"Answer","annotations":[$annotation]}]}"""
+        server.enqueue(sse(
+            annotationAdded(annotation),
+            "response.output_item.done" to """{"type":"response.output_item.done","output_index":0,"item":$message}""",
+            completed("""{"output":[$message]}"""),
+        ))
+        val turn = client().next("i", emptyList(), emptyList(), {}, {})
+        assertEquals(listOf(Citation("A", "https://a.example/x")), turn.citations)
+    }
+
     // ---- prompt cache, verbosity, developer note, timings ----------------------------------------
 
     private fun optionsClient(options: ModelOptions, auth: ModelAuth = auth()) = OpenAiResponsesClient(auth, options, http)
