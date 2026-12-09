@@ -219,10 +219,7 @@ class OpenAiResponsesClient(
 
     /** Per-request callbacks; reports each `web_search_call` item once. Also notes when output first came. */
     private class Listener(val onTextDelta: (String) -> Unit, private val onSearch: (WebSearchCall) -> Unit) {
-        // The provider id or output index identifies an item across events. Negative keys are stream items
-        // without either identifier (some compatible servers omit them).
-        private val searches = LinkedHashMap<Any, WebSearchCall>()
-        private var nextAnonymousKey = -1
+        private val reported = HashSet<String>()
         /** Items from `output_item.done`, in order: a stream may complete with an empty `output`. */
         val doneItems = ArrayList<JsonElement>()
         val startedNs = System.nanoTime()
@@ -236,33 +233,13 @@ class OpenAiResponsesClient(
         fun ms(ns: Long): Long? = if (ns == 0L) null else (ns - startedNs) / 1_000_000
 
         /** [done] is true for `output_item.done`: an item that still has no queries is reported then. */
-        fun search(call: WebSearchCall, outputIndex: Int?, done: Boolean) {
+        fun search(call: WebSearchCall, done: Boolean) {
             val id = call.id
             // Without an id the added and done events cannot be matched, so only done reports it.
             if (id == null && !done) return
             if (call.queries.isEmpty() && !done) return
-            if (record(id ?: outputIndex ?: nextAnonymousKey--, call)) onSearch(call)
-        }
-
-        fun completedSearches(output: JsonArray?): List<WebSearchCall> {
-            val unindexed = searches.keys.filterIsInstance<Int>().filter { it < 0 }.toMutableList()
-            val finalOrder = linkedSetOf<Any>()
-            output?.forEachIndexed { index, item ->
-                val call = (item as? JsonObject)?.let(WebSearch::parseCall) ?: return@forEachIndexed
-                val key = call.id ?: if (index in searches) index else {
-                    // With neither id nor index in the stream, match only identical queries, once each.
-                    unindexed.firstOrNull { searches[it]?.queries == call.queries }?.also { unindexed.remove(it) } ?: index
-                }
-                finalOrder.add(key)
-                record(key, call)
-            }
-            return if (finalOrder.size == searches.size) finalOrder.map(searches::getValue) else searches.values.toList()
-        }
-
-        private fun record(key: Any, call: WebSearchCall): Boolean {
-            val previous = searches[key]
-            searches[key] = previous?.updatedBy(call) ?: call
-            return previous == null
+            if (id != null && !reported.add(id)) return
+            onSearch(call)
         }
     }
 
@@ -326,14 +303,14 @@ class OpenAiResponsesClient(
             }
             "response.output_item.added", "response.output_item.done" -> {
                 listener.output()
-                val payload = runCatching { json.parseToJsonElement(event.data).jsonObject }.getOrNull()
-                val item = payload?.get("item") as? JsonObject
-                val index = (payload?.get("output_index") as? JsonPrimitive)?.intOrNull
-                item?.let(WebSearch::parseCall)?.let { listener.search(it, index, done = type == "response.output_item.done") }
+                val item = runCatching {
+                    json.parseToJsonElement(event.data).jsonObject["item"] as? JsonObject
+                }.getOrNull()
+                item?.let(WebSearch::parseCall)?.let { listener.search(it, done = type == "response.output_item.done") }
                 if (item != null && type == "response.output_item.done") listener.doneItems += item
             }
-            "response.completed" -> return parse(event.data, listener)
-            "response.incomplete" -> return incomplete(event.data, listener)
+            "response.completed" -> return parse(event.data, listener.doneItems)
+            "response.incomplete" -> return incomplete(event.data, listener.doneItems)
             "response.failed", "error" -> {
                 val err = failureError(event.data)
                 val message = (err?.get("message") as? JsonPrimitive)?.contentOrNull ?: event.data.take(ERROR_BODY_LIMIT)
@@ -356,7 +333,7 @@ class OpenAiResponsesClient(
      * any other reason (a content filter, ...) or nothing usable is a final error: the same request would stop the
      * same way, so it is not retried.
      */
-    private fun incomplete(data: String, listener: Listener): ModelTurn {
+    private fun incomplete(data: String, streamed: List<JsonElement>): ModelTurn {
         val reason = try {
             val response = json.parseToJsonElement(data).jsonObject["response"] as? JsonObject
             ((response?.get("incomplete_details") as? JsonObject)?.get("reason") as? JsonPrimitive)?.contentOrNull
@@ -364,23 +341,21 @@ class OpenAiResponsesClient(
             null
         } ?: "unknown"
         if (reason == "max_output_tokens") {
-            val turn = try { parse(data, listener) } catch (e: ModelException) { null }
+            val turn = try { parse(data, streamed) } catch (e: ModelException) { null }
             if (turn != null && (turn.text != null || turn.calls.isNotEmpty())) return turn
         }
         throw ModelException(200, "The model stopped early ($reason)", code = "incomplete:$reason", retryable = false, failure = ModelFailure.STOPPED_EARLY)
     }
 
-    /** A stream may complete with an empty or partial output array. */
-    private fun parse(data: String, listener: Listener): ModelTurn {
+    /** [data] is the `response.completed` event payload; [streamed] stands in when its `output` is empty. */
+    private fun parse(data: String, streamed: List<JsonElement>): ModelTurn {
         try {
             val root = json.parseToJsonElement(data).jsonObject.getValue("response").jsonObject
             val text = StringBuilder()
             var hasText = false
             val calls = mutableListOf<InputItem.FunctionCall>()
             val reasoning = mutableListOf<InputItem.Reasoning>()
-            val final = root["output"]?.jsonArray
-            val streamed = JsonArray(listener.doneItems)
-            val output = final?.takeIf { it.isNotEmpty() } ?: streamed
+            val output = root["output"]?.jsonArray?.takeIf { it.isNotEmpty() } ?: JsonArray(streamed)
             for (item in output) {
                 val obj = item.jsonObject
                 when (obj["type"]?.jsonPrimitive?.contentOrNull) {
@@ -407,9 +382,11 @@ class OpenAiResponsesClient(
                 val cached = (u["input_tokens_details"] as? JsonObject)?.get("cached_tokens")?.jsonPrimitive?.intOrNull ?: 0
                 if (inTok != null && outTok != null) Usage(inTok, outTok, cached) else null
             }
-            val citations = if (output === streamed) WebSearch.citations(streamed)
-                else (WebSearch.citations(output) + WebSearch.citations(streamed)).withUniqueUrls()
-            return ModelTurn(if (hasText) text.toString() else null, calls, usage, citations, reasoning = reasoning, searches = listener.completedSearches(final))
+            // Each search item carries its result URLs when the request asked for them (SEARCH_SOURCES).
+            val searches = output.mapNotNull { (it as? JsonObject)?.let(WebSearch::parseCall) }
+            // A citation on a completed stream item is kept even when the final output leaves it out.
+            val citations = WebSearch.citations(JsonArray(streamed + output))
+            return ModelTurn(if (hasText) text.toString() else null, calls, usage, citations, reasoning = reasoning, searches = searches)
         } catch (e: Exception) {
             throw ModelException(200, "Failed to parse response: ${e.message}", failure = ModelFailure.BAD_RESPONSE)
         }

@@ -29,7 +29,7 @@ class WebSearchTest {
                 {"type":"url_citation","url":"https://museum.example/a","title":"dup","start_index":5,"end_index":6},
                 {"type":"file_citation","file_id":"f"},
                 {"type":"url_citation","url":"https://blog.example.com/post","title":""},
-                {"type":"url_citation","url":"https://www.paper.example/","title":"paper.example"},
+                {"type":"url_citation","url":"https://WWW.PAPER.example:443/","title":"paper.example"},
                 {"type":"url_citation","url":"https://www.paper.example/","title":"Publication"},
                 {"type":"url_citation","url":"javascript:alert(1)","title":"bad"}
               ]}]}
@@ -37,9 +37,36 @@ class WebSearchTest {
         ).jsonArray
         assertEquals(
             listOf(Citation("시립 미술관", "https://museum.example/a"), Citation("blog.example.com", "https://blog.example.com/post"),
-                Citation("Publication", "https://www.paper.example/")),
+                Citation("Publication", "https://WWW.PAPER.example:443/")),
             WebSearch.citations(output),
         )
+    }
+
+    @Test fun equivalentSearchResultsKeepTheFirstUrlAndDistinctDestinationsStaySeparate() {
+        val first = "http://Museum.example:80/Hours?day=Sat#entry"
+        val equivalent = "http://museum.example/Hours?day=Sat#entry"
+        val distinct = listOf(
+            "http://museum.example/hours?day=Sat#entry",
+            "http://museum.example/Hours?day=Sun#entry",
+            "http://museum.example/Hours?day=Sat#exit",
+            "http://museum.example:8080/Hours?day=Sat#entry",
+            "https://museum.example/Hours?day=Sat#entry",
+        )
+        val urls = listOf(first, equivalent) + distinct
+        val sources = urls.joinToString { url ->
+            if (url == equivalent) """{"url":"$url","title":"Hours"}""" else """{"url":"$url"}"""
+        }
+        val call = WebSearch.parseCall(obj("""{"type":"web_search_call","action":{"query":"hours","sources":[$sources]}}"""))!!
+        assertEquals(listOf(first) + distinct, call.sources.map { it.url })
+        assertEquals("Hours", call.sources.first().title)
+    }
+
+    @Test fun openAiTagLeavesOtherReferralValuesAndEncodedQueryDataIntact() {
+        val original = "https://example.org/page?utm_source=partner&tag=a%26b&empty=#part"
+        val tagged = "https://example.org/page?utm_source=partner&utm_source=openai&tag=a%26b&empty=#part"
+        assertEquals(original, tagged.citationUrlKey())
+        val encodedValue = "https://example.org/page?tag=a%26utm_source=openai#part"
+        assertEquals(encodedValue, encodedValue.citationUrlKey())
     }
 
     @Test fun readingAPageIsWebToolUseButDoesNotRunASearch() {

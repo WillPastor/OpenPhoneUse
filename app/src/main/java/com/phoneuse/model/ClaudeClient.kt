@@ -107,14 +107,18 @@ class ClaudeClient(
             put("type", TURN_TYPE)
             put("content", content)
         }
+        val searches = webSearches(content)
         return turn.copy(
             reasoning = if (turn.calls.isEmpty()) emptyList() else listOf(InputItem.Reasoning(raw)),
-            searches = webSearches(content),
+            searches = searches.calls,
+            deferredSearchResults = searches.deferredResults,
         )
     }
 
-    /** Read the whole turn, so a result received after a pause can still be linked to its search by id. */
-    internal fun webSearches(content: JsonArray): List<WebSearchCall> {
+    internal data class SearchRecords(val calls: List<WebSearchCall>, val deferredResults: Map<String, List<Citation>>)
+
+    /** Claude can return a server tool's result in the response after a client tool runs. */
+    internal fun webSearches(content: JsonArray): SearchRecords {
         val searches = mutableListOf<WebSearchCall>()
         val results = mutableMapOf<String, MutableList<Citation>>()
         for (element in content) {
@@ -135,7 +139,10 @@ class ClaudeClient(
                 }
             }
         }
-        return searches.map { it.copy(sources = results[it.id].orEmpty().withUniqueUrls()) }
+        val calls = searches.map { call ->
+            call.copy(sources = call.id?.let(results::remove).orEmpty().withUniqueUrls())
+        }
+        return SearchRecords(calls, results.mapValues { (_, pages) -> pages.withUniqueUrls() })
     }
 
     // ---- request ---------------------------------------------------------------------------------------------

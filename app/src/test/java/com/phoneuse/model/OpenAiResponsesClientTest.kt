@@ -397,9 +397,9 @@ class OpenAiResponsesClientTest {
         val searches = mutableListOf<WebSearchCall>()
         val turn = client().next("i", emptyList(), emptyList(), {}, { searches += it })
         assertEquals(listOf(WebSearchCall("ws_1", listOf("전시")), WebSearchCall("ws_2", listOf("후기"))), searches)
+        // The turn's searches are the completed output's items; the run joins them to the streamed ones by ID.
         assertEquals(listOf(
             WebSearchCall("ws_1", listOf("전시"), listOf(Citation("a.example", "https://a.example/x"), Citation("other.example", "https://other.example/y"))),
-            WebSearchCall("ws_2", listOf("후기")),
             WebSearchCall("ws_3", listOf("시간")),
         ), turn.searches)
         assertEquals("답", turn.text)
@@ -442,22 +442,38 @@ class OpenAiResponsesClientTest {
         assertEquals(listOf("web_search_call.action.sources"), bodyOf(server.takeRequest())["include"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 
-    @Test fun completionKeepsCitationsFromDoneItemsAndMatchesAnonymousSearchesByOutputIndex() = runBlocking {
-        val first = """{"type":"web_search_call","action":{"query":"first"}}"""
-        val second = """{"type":"web_search_call","action":{"query":"second"}}"""
-        val completedSecond = """{"type":"web_search_call","action":{"sources":[{"url":"https://second.example/"}]}}"""
-        val annotated = """{"type":"message","content":[{"type":"output_text","text":"Answer","annotations":[{"type":"url_citation","url":"https://second.example/","title":"Second page"}]}]}"""
+    @Test fun anEmptyFinalOutputTakesSearchesAndTheirResultUrlsFromTheStreamedItems() = runBlocking {
+        val search = """{"type":"web_search_call","id":"ws_1","action":{"type":"search","query":"hours","sources":[{"type":"url","url":"https://a.example/x"}]}}"""
+        val opened = """{"type":"web_search_call","id":"ws_2","action":{"type":"open_page","url":"https://a.example/x"}}"""
+        val message = """{"type":"message","content":[{"type":"output_text","text":"Answer","annotations":[{"type":"url_citation","url":"https://a.example/x","title":"A"}]}]}"""
         server.enqueue(sse(
-            "response.output_item.done" to """{"output_index":1,"item":$second}""",
-            "response.output_item.done" to """{"output_index":2,"item":$annotated}""",
-            completed("""{"output":[$first,$completedSecond,{"type":"message","content":[{"type":"output_text","text":"Answer"}]}]}"""),
+            "response.output_item.added" to """{"type":"response.output_item.added","output_index":0,"item":{"type":"web_search_call","id":"ws_1","status":"in_progress"}}""",
+            "response.output_item.done" to """{"type":"response.output_item.done","output_index":0,"item":$search}""",
+            "response.output_item.done" to """{"type":"response.output_item.done","output_index":1,"item":$opened}""",
+            "response.output_item.done" to """{"type":"response.output_item.done","output_index":2,"item":$message}""",
+            completed("""{"output":[]}"""),
         ))
-        val turn = client(webSearch = true).next("i", emptyList(), emptyList())
-        assertEquals(listOf(Citation("Second page", "https://second.example/")), turn.citations)
-        assertEquals(listOf(
-            WebSearchCall(null, listOf("first")),
-            WebSearchCall(null, listOf("second"), listOf(Citation("second.example", "https://second.example/"))),
-        ), turn.searches)
+        val searches = mutableListOf<WebSearchCall>()
+        val turn = client().next("i", emptyList(), emptyList(), {}, { searches += it })
+        val expected = listOf(
+            WebSearchCall("ws_1", listOf("hours"), listOf(Citation("a.example", "https://a.example/x"))),
+            WebSearchCall("ws_2", emptyList(), isSearch = false),
+        )
+        assertEquals(expected, searches)
+        assertEquals(expected, turn.searches)
+        assertEquals(listOf(Citation("A", "https://a.example/x")), turn.citations)
+    }
+
+    @Test fun aCitationOnACompletedStreamItemIsKeptWhenTheFinalOutputLeavesItOut() = runBlocking {
+        val cited = """{"type":"message","id":"msg_1","content":[{"type":"output_text","text":"Answer","annotations":[{"type":"url_citation","url":"https://a.example/x","title":"A"}]}]}"""
+        val bare = """{"type":"message","id":"msg_1","content":[{"type":"output_text","text":"Answer","annotations":[]}]}"""
+        server.enqueue(sse(
+            "response.output_item.done" to """{"type":"response.output_item.done","output_index":0,"item":$cited}""",
+            completed("""{"output":[$bare]}"""),
+        ))
+        val turn = client().next("i", emptyList(), emptyList(), {}, {})
+        assertEquals("Answer", turn.text)
+        assertEquals(listOf(Citation("A", "https://a.example/x")), turn.citations)
     }
 
     // ---- prompt cache, verbosity, developer note, timings ----------------------------------------

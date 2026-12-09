@@ -43,8 +43,8 @@ data class ForgottenMemory(
 )
 
 /**
- * What an assistant reply carries besides text, steps and cards: how many web searches it ran ("웹 n곳 확인"),
- * the web [sources] its text cites, a one-line [notice] from the app (e.g. fast mode was turned off), the
+ * What an assistant reply carries besides text, steps and cards: how many web searches it ran, the web [sources]
+ * its text cites, what each search asked ([searchDetails]), a one-line [notice] from the app (e.g. fast mode was turned off), the
  * memories the prompt used for it (purple chips above the answer), the ones it saved ("기억했어요 · … [취소]"),
  * the ones it forgot ("잊었어요 · … [되돌리기]") and whether it is the ChatGPT plan's usage limit ("Manage usage").
  */

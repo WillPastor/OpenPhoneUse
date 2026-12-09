@@ -31,6 +31,9 @@ import com.phoneuse.cards.CardAction
 import com.phoneuse.cards.SourceLink
 import com.phoneuse.chat.ReplyExtras
 import com.phoneuse.i18n.tr
+import com.phoneuse.model.Citation
+import com.phoneuse.model.citationUrlKey
+import com.phoneuse.model.indexByUrl
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -47,22 +50,43 @@ internal data class SearchSummary(
     ).joinToString(" · ")
 }
 
+/**
+ * Two links to one page that a reader cannot tell apart in the list: the same title and address, where one only has
+ * query parameters the other lacks (a referral tag). Links whose parameters differ in value are different pages.
+ */
+private fun SourceLink.looksLike(other: SourceLink): Boolean {
+    if (title != other.title) return false
+    val a = url.toHttpUrlOrNull() ?: return false
+    val b = other.url.toHttpUrlOrNull() ?: return false
+    if (a.newBuilder().query(null).build() != b.newBuilder().query(null).build()) return false
+    val mine = a.encodedQuery?.split('&').orEmpty()
+    val theirs = b.encodedQuery?.split('&').orEmpty()
+    return mine.containsAll(theirs) || theirs.containsAll(mine)
+}
+
 internal fun searchSummary(extras: ReplyExtras): SearchSummary {
-    val citations = extras.sources.distinctBy { it.url }.associateBy { it.url }
+    val citations = extras.sources.map { Citation(it.title, it.url) }.indexByUrl()
+        .mapValues { (_, page) -> SourceLink(page.title, page.url) }
+    // Look-alike links show as one row, with the first link.
+    val shown = mutableListOf<SourceLink>()
+    val rowFor = citations.values.associateWith { link ->
+        shown.firstOrNull { it.looksLike(link) } ?: link.also(shown::add)
+    }
     val byQuery = linkedMapOf<String, MutableSet<SourceLink>>()
-    val grouped = mutableSetOf<String>()
+    val grouped = mutableSetOf<SourceLink>()
     for (search in extras.searchDetails) {
         val queries = search.queries.map(String::trim).filter(String::isNotEmpty).distinct()
         // A list of URLs returned for several queries does not identify which query found each page.
-        val citedPages = if (queries.size == 1) search.sources.mapNotNull { citations[it.url] } else emptyList()
+        val citedPages = if (queries.size != 1) emptyList() else
+            search.sources.mapNotNull { citations[it.url.citationUrlKey()] }.map(rowFor::getValue)
         for (query in queries) byQuery.getOrPut(query) { linkedSetOf() }.addAll(citedPages)
-        for (page in citedPages) grouped.add(page.url)
+        grouped.addAll(citedPages)
     }
     return SearchSummary(
         count = maxOf(extras.webSearches, extras.searchDetails.size),
-        sourceCount = citations.size,
+        sourceCount = shown.size,
         byQuery = byQuery.mapValues { it.value.toList() },
-        answerSources = citations.values.filterNot { it.url in grouped },
+        answerSources = shown.filterNot { it in grouped },
     )
 }
 

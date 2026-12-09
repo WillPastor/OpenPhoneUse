@@ -589,7 +589,7 @@ class AgentRunner(
                         _liveWebSearch.value = st.webSearch.snapshot()
                     }
                     is AgentEvent.Sources -> {
-                        st.webSearch.completed(event.searches, event.sources)
+                        st.webSearch.completed(event.searches, event.sources, event.deferredSearchResults)
                         _liveWebSearch.value = st.webSearch.snapshot()
                     }
                     is AgentEvent.Usage ->

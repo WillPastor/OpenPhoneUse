@@ -8,6 +8,46 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RunWebSearchTest {
+    @Test fun citationsThatDifferInAnotherQueryValueAreSavedAsTheyCameEachUnderItsOwnSearch() {
+        val web = RunWebSearch()
+        val page = Citation("Mars 2020: Perseverance Rover - NASA Science", "https://science.nasa.gov/mission/mars-2020-perseverance/")
+        val query = listOf("Perseverance rover Mars landing date Jezero Crater")
+        val taggedResult = page.copy(url = page.url + "?ICID=ref_fark")
+        val first = page.copy(url = taggedResult.url + "&utm_source=openai")
+        val second = page.copy(url = page.url + "?utm_source=openai")
+
+        web.completed(listOf(WebSearchCall("first", query, listOf(taggedResult))), listOf(first))
+        web.nextTurn()
+        web.completed(listOf(WebSearchCall("second", query, listOf(page))), listOf(second))
+
+        val reply = web.snapshot()
+        val tagged = SourceLink(page.title, first.url)
+        val plain = SourceLink(page.title, second.url)
+        assertEquals(listOf(tagged, plain), reply.sources)
+        assertEquals(listOf(SearchDetail(query, listOf(tagged)), SearchDetail(query, listOf(plain))), reply.searchDetails)
+    }
+
+    @Test fun openAiTaggedCitationsStayWithTheirOwnSearchAcrossTurns() {
+        val web = RunWebSearch()
+        val nps = Citation("Old Faithful Geyser", "https://www.nps.gov/places/old-faithful-geyser.htm")
+        val nasa = Citation("Mars 2020: Perseverance Rover", "https://science.nasa.gov/mission/mars-2020-perseverance/")
+        val geyser = WebSearchCall("nps", listOf("Old Faithful eruption interval"), listOf(nps))
+        val rover = WebSearchCall("nasa", listOf("Perseverance landing date"), listOf(nasa))
+        val npsCitation = nps.copy(url = nps.url + "?utm_source=openai")
+        val nasaCitation = nasa.copy(url = nasa.url + "?utm_source=openai")
+        val npsLink = SourceLink(nps.title, npsCitation.url)
+        val nasaLink = SourceLink(nasa.title, nasaCitation.url)
+
+        web.completed(listOf(geyser), listOf(npsCitation))
+        val first = SearchDetail(geyser.queries, listOf(npsLink))
+        assertEquals(listOf(first), web.snapshot().searchDetails)
+        web.nextTurn()
+        web.completed(listOf(rover), listOf(nasaCitation))
+        val reply = web.snapshot()
+        assertEquals(listOf(npsLink, nasaLink), reply.sources)
+        assertEquals(listOf(first, SearchDetail(rover.queries, listOf(nasaLink))), reply.searchDetails)
+    }
+
     @Test fun completedItemsEnrichStreamedSearchesAndRecoverMissedCalls() {
         val web = RunWebSearch()
         val page = Citation("Exhibition hours", "https://museum.example/hours")
@@ -24,6 +64,20 @@ class RunWebSearchTest {
         assertEquals(3, saved.webSearches)
         assertEquals(listOf("museum hours", "museum admission", "museum admission"), saved.searchDetails.flatMap { it.queries })
         assertEquals(listOf(SourceLink(page.title, page.url)), saved.searchDetails.first().sources)
+    }
+
+    @Test fun aStreamedSearchTheCompletedItemsLeaveOutIsStillCounted() {
+        val web = RunWebSearch()
+        val page = Citation("Exhibition hours", "https://museum.example/hours")
+        web.searching(WebSearchCall("first", listOf("museum hours")))
+        web.searching(WebSearchCall("second", listOf("museum reviews")))
+        web.completed(listOf(WebSearchCall("first", listOf("museum hours"), listOf(page))), listOf(page))
+        val saved = web.snapshot()
+        assertEquals(2, saved.webSearches)
+        assertEquals(
+            listOf(SearchDetail(listOf("museum hours"), listOf(SourceLink(page.title, page.url))), SearchDetail(listOf("museum reviews"))),
+            saved.searchDetails,
+        )
     }
 
     @Test fun retryRemovesOnlyCurrentAttemptAndLaterCitationsCanMatchAnEarlierSearch() {
@@ -59,6 +113,23 @@ class RunWebSearchTest {
             assertEquals(listOf(link), saved.sources)
             assertEquals(listOf(link), saved.searchDetails.single().sources)
         }
+    }
+
+    @Test fun equivalentResultAndCitationUrlsGroupAcrossTurnsAndKeepTheFirstCitationTarget() {
+        val web = RunWebSearch()
+        val result = Citation("Museum hours", "https://MUSEUM.example/hours")
+        val search = WebSearchCall("s", listOf("hours"), listOf(result))
+        web.completed(listOf(search), emptyList())
+        web.nextTurn()
+        val first = Citation("museum.example", "https://museum.example:443/hours")
+        web.completed(emptyList(), listOf(first))
+        val link = SourceLink("Museum hours", first.url)
+        assertEquals(listOf(link), web.snapshot().searchDetails.single().sources)
+        web.nextTurn()
+        web.completed(emptyList(), listOf(Citation("Official hours", "https://museum.example/hours")))
+        val titled = link.copy(title = "Official hours")
+        assertEquals(listOf(titled), web.snapshot().sources)
+        assertEquals(listOf(titled), web.snapshot().searchDetails.single().sources)
     }
 
     @Test fun openingAPageKeepsWebUsageAndAnswerCitationsWithoutInflatingSearchCount() {

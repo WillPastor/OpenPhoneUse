@@ -27,22 +27,39 @@ data class WebSearchCall(
 /** A provider-supplied page title and web URL. */
 data class Citation(val title: String, val url: String)
 
+/** Ignore the tag OpenAI adds to cited URLs when matching cited pages. Keep the original URL for opening. */
+internal fun String.citationUrlKey(): String {
+    val url = toHttpUrlOrNull() ?: return this
+    val parameters = url.encodedQuery?.split('&') ?: return url.toString()
+    val remaining = parameters.filterNot { it == "utm_source=openai" }
+    if (remaining.size == parameters.size) return url.toString()
+    val query = if (remaining.isEmpty()) null else remaining.joinToString("&")
+    return url.newBuilder().encodedQuery(query).build().toString()
+}
+
 /** Providers sometimes return just the URL or domain in place of a page title. */
-internal fun Citation.hasPageTitle(): Boolean {
+private fun Citation.hasPageTitle(): Boolean {
     if (title.isBlank() || title == url) return false
-    val host = url.toHttpUrlOrNull()?.host ?: return true
+    val target = url.toHttpUrlOrNull() ?: return true
+    if (title.toHttpUrlOrNull() == target) return false
+    val host = target.host
     return !title.equals(host, ignoreCase = true) && !title.equals(host.removePrefix("www."), ignoreCase = true)
 }
 
+internal fun Citation.withTitleFrom(other: Citation): Citation =
+    if (!hasPageTitle() && other.hasPageTitle()) copy(title = other.title) else this
+
 /** Keep link order and the first available page title for each URL. */
-internal fun Iterable<Citation>.withUniqueUrls(): List<Citation> {
+internal fun Iterable<Citation>.indexByUrl(): Map<String, Citation> {
     val pages = linkedMapOf<String, Citation>()
     for (page in this) {
-        val first = pages[page.url]
-        if (first == null || (!first.hasPageTitle() && page.hasPageTitle())) pages[page.url] = page
+        val key = page.url.citationUrlKey()
+        pages[key] = pages[key]?.withTitleFrom(page) ?: page
     }
-    return pages.values.toList()
+    return pages
 }
+
+internal fun Iterable<Citation>.withUniqueUrls(): List<Citation> = indexByUrl().values.toList()
 
 /** The model-hosted web search tool and the parts of a response it adds. */
 object WebSearch {

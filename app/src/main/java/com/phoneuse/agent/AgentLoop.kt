@@ -69,7 +69,11 @@ sealed interface AgentEvent {
     data class Searching(val call: WebSearchCall) : AgentEvent
 
     /** The accepted turn's answer citations and completed search records. */
-    data class Sources(val sources: List<Citation>, val searches: List<WebSearchCall> = emptyList()) : AgentEvent
+    data class Sources(
+        val sources: List<Citation>,
+        val searches: List<WebSearchCall> = emptyList(),
+        val deferredSearchResults: Map<String, List<Citation>> = emptyMap(),
+    ) : AgentEvent
 
     /** remember saved a memory; the reply shows it with an undo button. */
     data class Remembered(val memory: MemoryRef) : AgentEvent
@@ -386,9 +390,9 @@ class AgentLoop(
                     ),
                 )
             }
-            if (turn.citations.isNotEmpty() || turn.searches.isNotEmpty()) {
+            if (turn.citations.isNotEmpty() || turn.searches.isNotEmpty() || turn.deferredSearchResults.isNotEmpty()) {
                 executor.markThirdParty()
-                emit(AgentEvent.Sources(turn.citations, turn.searches))
+                emit(AgentEvent.Sources(turn.citations, turn.searches, turn.deferredSearchResults))
             }
 
             stepStarts += input.size

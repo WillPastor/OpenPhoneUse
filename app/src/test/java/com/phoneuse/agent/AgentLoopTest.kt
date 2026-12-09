@@ -732,6 +732,20 @@ class AgentLoopTest {
         )
     }
 
+    @Test fun deferredSearchResultsReachTheRunnerEvenWhenThatTurnHasNoCitationsOrSearches() = runTest {
+        val search = WebSearchCall("srvtoolu_1", listOf("museum hours"))
+        val results = mapOf("srvtoolu_1" to listOf(Citation("Hours", "https://museum.example/hours")))
+        val model = FakeModelClient(listOf(
+            turn(call("recall", """{"query":"museum"}""")).copy(searches = listOf(search)),
+            turn(text = "Done").copy(deferredSearchResults = results),
+        ))
+        val events = rig(model).loop.run(emptyList(), "Check the museum hours and my notes", false).toList()
+        assertEquals(listOf(
+            AgentEvent.Sources(emptyList(), listOf(search)),
+            AgentEvent.Sources(emptyList(), deferredSearchResults = results),
+        ), events.filterIsInstance<AgentEvent.Sources>())
+    }
+
     @Test fun retryAfterSearchResetsTheTurn() = runTest {
         var call = 0
         val model = object : ModelClient {

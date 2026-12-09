@@ -1,5 +1,8 @@
 package com.phoneuse.model
 
+import com.phoneuse.app.RunWebSearch
+import com.phoneuse.cards.SourceLink
+import com.phoneuse.chat.SearchDetail
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -124,7 +127,7 @@ class ClaudeClientTest {
         assertEquals(listOf(
             WebSearchCall("one", listOf("first query"), listOf(Citation("Page", "https://a.example/x"))),
             WebSearchCall("two", listOf("second query")),
-        ), client.webSearches(blocks))
+        ), client.webSearches(blocks).calls)
     }
 
     @Test fun aPausedSearchKeepsItsResultsAndTheResumedAnswersCitations() = runBlocking {
@@ -155,6 +158,50 @@ class ClaudeClientTest {
                 assertEquals(listOf(search.copy(sources = listOf(page, other))), answer.searches)
                 assertEquals(listOf(page), answer.citations)
                 assertEquals("Open today.", answer.text)
+            } finally {
+                sdk.close()
+            }
+        }
+    }
+
+    @Test fun delayedSearchResultAfterAClientToolStaysWithTheOriginalQuery() = runBlocking {
+        val page = Citation("Museum hours", "https://museum.example/hours")
+        MockWebServer().use { server ->
+            server.enqueue(stream("tool_use",
+                """{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}}}""",
+                """{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"museum hours\"}"}}""",
+                """{"type":"content_block_stop","index":0}""",
+                """{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"tap","input":{}}}""",
+                """{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}""",
+                """{"type":"content_block_stop","index":1}""",
+            ))
+            server.enqueue(stream("end_turn",
+                """{"type":"content_block_start","index":0,"content_block":{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"${page.url}","title":"${page.title}","encrypted_content":"opaque"}]}}""",
+                """{"type":"content_block_stop","index":0}""",
+                """{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}""",
+                """{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Open today."}}""",
+                """{"type":"content_block_delta","index":1,"delta":{"type":"citations_delta","citation":{"type":"web_search_result_location","url":"${page.url}","title":"${page.title}","cited_text":"Open today","encrypted_index":"opaque"}}}""",
+                """{"type":"content_block_stop","index":1}""",
+            ))
+            val sdk = ClaudeClient.build("test-key", server.url("/").toString())
+            try {
+                val client = ClaudeClient(sdk, ModelOptions("claude-opus-5-5", false, "medium", webSearch = true))
+                val run = RunWebSearch()
+                val input = listOf(InputItem.UserText("Is the museum open?"))
+                val first = client.next("i", input, listOf(tool), {}, run::searching)
+                run.completed(first.searches, first.citations)
+                run.nextTurn()
+                val followUp = input + first.reasoning + first.calls + InputItem.FunctionOutput(first.calls.single().callId, "OK")
+                val second = client.next("i", followUp, listOf(tool), {}, run::searching)
+                run.completed(second.searches, second.citations, second.deferredSearchResults)
+                assertEquals(emptyList<WebSearchCall>(), second.searches)
+                assertEquals(listOf(page), second.citations)
+                val saved = run.snapshot()
+                assertEquals(1, saved.webSearches)
+                assertEquals(listOf(SearchDetail(listOf("museum hours"), listOf(SourceLink(page.title, page.url)))), saved.searchDetails)
+                val independentRun = RunWebSearch()
+                independentRun.completed(second.searches, second.citations, second.deferredSearchResults)
+                assertEquals(0, independentRun.snapshot().webSearches)
             } finally {
                 sdk.close()
             }
