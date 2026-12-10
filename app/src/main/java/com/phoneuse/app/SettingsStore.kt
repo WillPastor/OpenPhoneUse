@@ -150,7 +150,7 @@ class SettingsStore internal constructor(
         prefs[THEME]?.let { s -> ThemeMode.entries.firstOrNull { it.name == s } } ?: ThemeMode.SYSTEM
     }
 
-    /** Null until the first layout change. Homes in that state keep their stock, data-dependent arrangement. */
+    /** Null until the first layout change. The home uses its default grid until then. */
     val todayLayout: Flow<TodayLayout?> = store.data.map { prefs -> prefs.savedTodayLayout() }
 
     private fun Preferences.savedTodayLayout(): TodayLayout? = when (val value = asMap()[TODAY_LAYOUT]) {

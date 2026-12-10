@@ -67,6 +67,18 @@ data class TodayLayout(val slots: List<TodaySlot>) {
         return place(original, candidate)
     }
 
+    /** Save the gesture and its displaced neighbors together, preserving independent changes since pickup. */
+    internal fun applyPlacement(before: TodayLayout, after: TodayLayout): TodayLayout {
+        val origins = before.slots - after.slots.toSet()
+        val destinations = after.slots - before.slots.toSet()
+        if (origins.isEmpty() || origins.map { it.kind }.toSet() != destinations.map { it.kind }.toSet()) return this
+        if (!slots.containsAll(origins)) return this
+
+        val others = slots - origins.toSet()
+        if (others.any { other -> destinations.any { it.overlaps(other) } }) return this
+        return ordered(others + destinations)
+    }
+
     fun move(kind: TodayKind, row: Int, col: Int): TodayLayout {
         val old = slots.find { it.kind == kind } ?: return this
         return place(old, old.copy(row = row, col = col))
@@ -137,25 +149,6 @@ data class TodayLayout(val slots: List<TodaySlot>) {
                 if (wide) TodaySlot(TodayKind.SPENDING, 2, 2, 2) else TodaySlot(TodayKind.SPENDING, 3, 0, 4),
             ),
         )
-
-        /** Keep visible widgets in their stock row groups; reserve a place for inactive kinds after them. */
-        fun default(wide: Boolean, available: Set<TodayKind>): TodayLayout {
-            val rows = default(wide).slots.groupBy { it.row }.values
-            val placed = mutableListOf<TodaySlot>()
-            var row = 0
-            for (active in listOf(true, false)) {
-                for (group in rows) {
-                    val members = group.filter { (it.kind in available) == active }
-                    if (members.isEmpty()) continue
-                    for (slot in members) {
-                        placed += if (active && members.size == 1) slot.copy(row = row, col = 0, width = COLUMNS)
-                            else slot.copy(row = row)
-                    }
-                    row++
-                }
-            }
-            return TodayLayout(placed)
-        }
 
         internal fun decode(raw: String): TodayLayout {
             val saved = try {

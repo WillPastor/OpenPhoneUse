@@ -24,7 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,11 +46,8 @@ import com.phoneuse.proactive.NudgeAction
 import com.phoneuse.proactive.NudgeLog
 import com.phoneuse.proactive.SentNudge
 import com.phoneuse.today.TodayTile
-import com.phoneuse.today.TodayBoardRows
 import com.phoneuse.today.TodayKind
 import com.phoneuse.today.TodayLayout
-import com.phoneuse.today.TodaySlot
-import com.phoneuse.today.kind
 import com.phoneuse.ui.home.NudgeCards
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
@@ -82,11 +78,9 @@ val QUICK_ACTIONS get() = listOf(
 /** From this width the home takes board UnfoldedHome's layout (the unfolded two-pane chat column). */
 private val WIDE_HOME = 520.dp
 
-private data class PendingRowChange(val previous: TodayLayout, val destination: TodaySlot)
-
 /**
  * Board Main (and UnfoldedHome when wide): date line, title, the nudge cards, the "오늘 챙길 것" tiles, 바로 해보기, and
- * the latest conversation. Without nudges and tiles it is the plain home.
+ * the latest conversation.
  */
 @Composable
 fun HomeContent(
@@ -99,7 +93,7 @@ fun HomeContent(
     onQuickAction: (QuickAction) -> Unit,
     onContinue: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    /** TodaySummary's tiles; empty draws none. */
+    /** Live content for the tiles in the layout. Placed tiles can also display an empty state. */
     tiles: List<TodayTile> = emptyList(),
     tileActions: TodayTileActions = TodayTileActions(),
     /** The nudge log ("알아서 챙기기"); the pending, unexpired ones show as cards above the tiles. */
@@ -112,19 +106,14 @@ fun HomeContent(
     var picker by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<TodayKind?>(null) }
     var revealKind by remember { mutableStateOf<TodayKind?>(null) }
-    var editingRows by remember { mutableStateOf<TodayBoardRows?>(null) }
-    var pendingRowChange by remember { mutableStateOf<PendingRowChange?>(null) }
-    fun edit(kind: TodayKind?, rows: TodayBoardRows) {
+    fun edit(kind: TodayKind?) {
         if (!layoutReady) return
-        if (!editing) editingRows = rows
         selected = kind
         onEditingChange(true)
     }
     fun done() {
         selected = null
         revealKind = null
-        editingRows = null
-        pendingRowChange = null
         onEditingChange(false)
     }
     BackHandler(enabled = editing && !picker, onBack = ::done)
@@ -136,26 +125,8 @@ fun HomeContent(
     }
     BoxWithConstraints(modifier) {
         val wide = maxWidth >= WIDE_HOME
-        val available = tiles.mapTo(mutableSetOf()) { it.kind }
-        val stockKinds = if (editing) remember { available } else available
-        val initial = remember(wide, stockKinds) { TodayLayout.default(wide, stockKinds) }
+        val initial = remember(wide) { TodayLayout.default(wide) }
         val layout = savedLayout ?: initial
-        val browseRows = remember(layout, available) { TodayBoardRows.forLayout(layout, available) }
-        // A tall drop across folded-away rows is saved in screen order. Switch coordinate
-        // systems when that write arrives from DataStore, keeping the outline and tile together.
-        val canonical = pendingRowChange?.let { layout != it.previous && it.destination in layout.slots } == true
-        val requestedRows = when {
-            !editing -> browseRows
-            canonical -> TodayBoardRows.identity
-            else -> editingRows ?: browseRows
-        }
-        val projected = remember(requestedRows, layout) { requestedRows.projectIfPossible(layout) }
-        val rows = if (projected == null) TodayBoardRows.identity else requestedRows
-        val board = projected ?: layout
-        SideEffect {
-            if (editing && editingRows !== rows) editingRows = rows
-            if (canonical) pendingRowChange = null
-        }
         val scroll = rememberScrollState()
         if (picker && layoutReady) {
             TodayWidgetPicker(layout, onDismiss = { picker = false }) { kind, width ->
@@ -165,7 +136,7 @@ fun HomeContent(
                         if (current.slots.any { it.kind == kind }) current else current.put(kind, width)
                     }
                 }
-                edit(kind, rows)
+                edit(kind)
                 revealKind = kind
             }
         }
@@ -181,7 +152,7 @@ fun HomeContent(
             ) content@{
                 TodayHomeHeader(
                     date = homeDateLine(now, zone), editing = editing, ready = layoutReady,
-                    onEdit = { edit(null, rows) }, onAdd = { picker = true },
+                    onEdit = { edit(null) }, onAdd = { picker = true },
                 )
 
                 val nudges = remember(nudgeLog, now) { NudgeLog.active(nudgeLog, now) }
@@ -189,14 +160,13 @@ fun HomeContent(
 
                 if (layoutReady && layout.slots.isEmpty() && !editing) {
                     PuButton(tr("Add your first widget", "첫 위젯 추가"), { picker = true }, Modifier.fillMaxWidth())
-                } else if (layoutReady && (editing || layout.slots.any { it.kind in available })) {
+                } else if (layoutReady) {
                     TodayWidgetBoard(
-                        tiles = tiles, actions = tileActions, layout = board, scrollState = scroll,
-                        showInactive = editing, editing = editing, selected = selected,
-                        onSelect = { selected = it }, onStartEditing = { edit(it, rows) },
+                        tiles = tiles, actions = tileActions, layout = layout, scrollState = scroll,
+                        editing = editing, selected = selected,
+                        onSelect = { selected = it }, onStartEditing = ::edit,
                         onPlace = { before, after ->
-                            pendingRowChange = after.slots.firstOrNull(rows::needsMaterialization)?.let { PendingRowChange(layout, it) }
-                            onLayoutChange(initial) { rows.place(it, before, after) }
+                            onLayoutChange(initial) { it.applyPlacement(before, after) }
                         },
                         revealKind = revealKind, onRevealed = { revealKind = null },
                     )

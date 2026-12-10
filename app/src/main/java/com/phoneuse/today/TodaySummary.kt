@@ -68,8 +68,8 @@ sealed interface TodayTile {
 
 /**
  * Board Main "오늘 챙길 것": tiles from parcels (the text parsers), the next alarm, unread notifications and
- * replies, the next two events, and this month's delivery or spending against last month. A tile without data is
- * left out; with none at all the home stays plain.
+ * replies, the next two events, and this month's delivery or spending against last month. The board uses its
+ * saved slots for placement and shows an empty state when this summary has no entry for a placed tile.
  */
 object TodaySummary {
     private const val DAY_MS = 24 * 60 * 60_000L

@@ -10,6 +10,7 @@ import com.phoneuse.today.TodayCorner
 import com.phoneuse.today.TodayKind
 import com.phoneuse.today.TodayLayout
 import com.phoneuse.today.TodaySlot
+import com.phoneuse.today.previewPlacement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -43,6 +44,20 @@ class TodayLayoutSettingsTest {
         assertNull(reopen().todayLayout.first())
         settings.updateTodayLayout(initial) { it.remove(TodayKind.SPENDING) }
         assertEquals(TodayLayout(emptyList()), reopen().todayLayout.first())
+    }
+
+    @Test fun movingEventsToTheFirstRowSurvivesReopeningAndExplicitRemovalHidesOnlyTheRemovedTile() = runBlocking {
+        val stock = TodayLayout.default(wide = false)
+        val events = stock.slots.single { it.kind == TodayKind.EVENTS }
+        val preview = requireNotNull(stock.previewPlacement(events, events.copy(row = 0)))
+        reopen().updateTodayLayout(stock) { it.applyPlacement(stock, preview) }
+        val saved = requireNotNull(reopen().todayLayout.first())
+        assertEquals(events.copy(row = 0), saved.slots.first())
+        assertEquals(TodayKind.entries.toSet(), saved.slots.map { it.kind }.toSet())
+        assertEquals(preview, saved)
+
+        reopen().updateTodayLayout(stock) { it.remove(TodayKind.PARCELS) }
+        assertEquals(preview.remove(TodayKind.PARCELS), reopen().todayLayout.first())
     }
 
     @Test fun concurrentEditsFromTwoScreensBothUseTheLatestLayout() = runBlocking {

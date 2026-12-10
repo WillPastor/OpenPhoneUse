@@ -164,7 +164,6 @@ internal fun TodayWidgetBoard(
     tiles: List<TodayTile>,
     actions: TodayTileActions,
     layout: TodayLayout,
-    showInactive: Boolean,
     scrollState: ScrollState,
     editing: Boolean,
     selected: TodayKind?,
@@ -175,8 +174,7 @@ internal fun TodayWidgetBoard(
     onRevealed: () -> Unit = {},
 ) {
     val byKind = tiles.associateBy { it.kind }
-    val slots = layout.slots.filter { showInactive || it.kind in byKind }
-    val rows = if (editing) TodayLayout.MAX_ROWS else slots.maxOfOrNull { it.row + it.height } ?: 0
+    val rows = if (editing) TodayLayout.MAX_ROWS else layout.slots.maxOfOrNull { it.row + it.height } ?: 0
     val gap = 8.dp
     val rowStep = todayWidgetRowHeight + gap
     val density = LocalDensity.current
@@ -188,7 +186,6 @@ internal fun TodayWidgetBoard(
     var drag by remember { mutableStateOf<TileDrag?>(null) }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val currentLayout by rememberUpdatedState(layout)
-    val currentSlots by rememberUpdatedState(slots)
     val currentEditing by rememberUpdatedState(editing)
     val currentSelected by rememberUpdatedState(selected)
     val edit by rememberUpdatedState(onStartEditing)
@@ -246,7 +243,7 @@ internal fun TodayWidgetBoard(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val coords = coordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                        val slot = currentSlots.firstOrNull { currentGrid.bounds(it).contains(down.position) }
+                        val slot = currentLayout.slots.firstOrNull { currentGrid.bounds(it).contains(down.position) }
                             ?: return@awaitEachGesture
                         val alreadySelected = currentEditing && currentSelected == slot.kind
                         val corner = if (alreadySelected) currentGrid.cornerAt(slot, down.position, 26.dp.toPx()) else null
@@ -311,7 +308,7 @@ internal fun TodayWidgetBoard(
                 Modifier.absoluteOffset { position() }
                     .size(bounds.width.toDp(), bounds.height.toDp())
             }
-            for (slot in slots) key(slot.kind) {
+            for (slot in layout.slots) key(slot.kind) {
                 val picked = active?.takeIf { it.origin.kind == slot.kind }
                 val face = if (picked?.corner != null) target ?: slot else slot
                 val arranged = preview?.slots?.find { it.kind == slot.kind } ?: slot
@@ -373,7 +370,7 @@ private fun WidgetSurface(
         commit(layout, after)
         return true
     }
-    val accessible = if (!editing) Modifier.semantics {
+    val accessible = if (!editing) Modifier.semantics(mergeDescendants = tile == null) {
         onLongClick(tr("Edit widget", "위젯 편집")) { onEdit(); true }
     } else {
         val options = remember(layout, slot, direction, Lang.korean) {

@@ -7,29 +7,39 @@ import com.phoneuse.today.TodayKind.PARCELS
 import com.phoneuse.today.TodayKind.SPENDING
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TodayLayoutTest {
     private val pair = TodayLayout(listOf(TodaySlot(ALARM, 0, 0, 2), TodaySlot(EVENTS, 0, 2, 2)))
 
-    @Test fun editorStartsWithAllFiveKindsOnPhoneAndWideHomes() {
+    @Test fun theDefaultGridPlacesAllFiveKindsOnPhoneAndWideHomes() {
         val firstRows = listOf(TodaySlot(PARCELS, 0, 0, 4), TodaySlot(ALARM, 1, 0, 2), TodaySlot(NOTIFICATIONS, 1, 2, 2))
         assertEquals(firstRows + listOf(TodaySlot(EVENTS, 2, 0, 4), TodaySlot(SPENDING, 3, 0, 4)), TodayLayout.default(false).slots)
         assertEquals(firstRows + listOf(TodaySlot(EVENTS, 2, 0, 2), TodaySlot(SPENDING, 2, 2, 2)), TodayLayout.default(true).slots)
     }
 
-    @Test fun unsavedHomesPutAvailableKindsFirstAndKeepTheirPositionsWhenEditingStarts() {
-        val available = setOf(NOTIFICATIONS, SPENDING)
-        for (wide in listOf(false, true)) {
-            val slots = TodayLayout.default(wide, available).slots
-            assertEquals(listOf(TodaySlot(NOTIFICATIONS, 0, 0, 4), TodaySlot(SPENDING, 1, 0, 4)), slots.take(2))
-            assertEquals(TodayKind.entries.toSet(), slots.map { it.kind }.toSet())
-            assertTrue(slots.drop(2).all { it.row >= 2 })
-            assertEquals(TodayLayout.default(wide), TodayLayout.default(wide, TodayKind.entries.toSet()))
+    @Test fun aCornerResizeSavesTheDisplacedNeighborAndPreservesIndependentChanges() {
+        val parcels = TodaySlot(PARCELS, 3, 0, 2)
+        val before = TodayLayout(pair.slots + parcels)
+        val (alarm, events) = pair.slots
+        val grown = alarm.resized(TodayCorner.BOTTOM_RIGHT, 1, 1)
+        val preview = requireNotNull(before.previewPlacement(alarm, grown))
+        val concurrent = before.move(PARCELS, 3, 2)
+        assertEquals(listOf(grown, events.copy(row = 2), parcels.copy(col = 2)),
+            concurrent.applyPlacement(before, preview).slots)
+
+        for (stale in listOf(before.remove(EVENTS), before.move(EVENTS, 4, 2), before.move(ALARM, 2, 0))) {
+            assertSame(stale, stale.applyPlacement(before, preview))
         }
-        val pair = TodayLayout.default(true, setOf(EVENTS, SPENDING)).slots.take(2)
-        assertEquals(listOf(TodaySlot(EVENTS, 0, 0, 2), TodaySlot(SPENDING, 0, 2, 2)), pair)
+    }
+
+    @Test fun anotherTileCanClaimTheDestinationBeforeTheGestureSaves() {
+        val alarm = pair.slots.first()
+        val preview = requireNotNull(pair.previewPlacement(alarm, alarm.copy(row = 2)))
+        val occupied = pair.move(EVENTS, 2, 0)
+        assertSame(occupied, occupied.applyPlacement(pair, preview))
     }
 
     @Test fun moveLeavesGapsAndCanOverlapItsOldPosition() {
