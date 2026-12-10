@@ -57,16 +57,34 @@ object WebSearch {
     /**
      * The hosted search's inline citation marks removed from [text]: "\uE200cite\uE202turn0search1\uE201" and any
      * stray private-use character of that range. A mark still open at the end (mid-stream) is dropped too.
+     * Where a mark, or marks in a row, had spaces or tabs on both sides, only the ones before them stay, or all of
+     * them at the start of a line. None stay before a line feed or at the end of the text.
      */
     fun stripMarks(text: String): String {
         if (text.none { it in '\uE200'..'\uE2FF' }) return text
-        return text.replace(MARK, "")
+        // Each mark becomes one \uE200, so that MARK_RUN can take a run of marks and the spaces or tabs around and
+        // between them in one match. Only the first stretch of those stays, whole: a mark between two sentences
+        // usually has a space on each side, and keeping both would leave two. It is the first because, while an
+        // answer streams, the spaces before its first mark are already part of the streamed text. At the start of
+        // a line, all of them stay: there they are indentation, which sets a bullet's level.
+        val marked = MARK.replace(text, "\uE200")
+        return MARK_RUN.replace(marked) { run ->
+            val stretches = run.value.split('\uE200')
+            val lineStart = run.range.first == 0 || marked[run.range.first - 1] == '\n'
+            if (lineStart) stretches.joinToString("") else stretches.firstOrNull(String::isNotEmpty).orEmpty()
+        }
             .replace(Regex("""[ \t]+\n"""), "\n")
             .replace(Regex("""\n{3,}"""), "\n\n")
             .trimEnd()
     }
 
     private val MARK = Regex("\uE200[^\uE200\uE201]*(?:\uE201|$)|[\uE200-\uE2FF]")
+    /**
+     * Marks in a row, each already one \uE200, with the spaces or tabs before, between and after them. The
+     * lookbehind stops a match from starting inside a stretch of spaces or tabs, so that a long stretch with no
+     * mark after it is read once rather than once from each of its spaces.
+     */
+    private val MARK_RUN = Regex("""(?<![ \t])[ \t]*\uE200[ \t\uE200]*""")
 
     private fun host(url: String): String = runCatching { URI(url).host }.getOrNull()?.removePrefix("www.") ?: url
 
