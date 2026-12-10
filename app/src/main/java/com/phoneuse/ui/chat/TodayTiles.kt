@@ -61,7 +61,7 @@ fun TodayTiles(tiles: List<TodayTile>, actions: TodayTileActions, onEdit: ((Toda
                 notifications?.let { TodayTileFace(it, actions, false, Modifier.weight(1f).fillMaxHeight().editWidgetOnHold(it.kind, onEdit)) }
             }
         }
-        events?.let { TodayTileFace(it, actions, false, Modifier.fillMaxWidth().editWidgetOnHold(it.kind, onEdit)) }
+        events?.let { EventsTile(it, actions.onEvent, Modifier.fillMaxWidth().editWidgetOnHold(it.kind, onEdit)) }
         spending?.let { TodayTileFace(it, actions, false, Modifier.fillMaxWidth().editWidgetOnHold(it.kind, onEdit)) }
     }
 }
@@ -98,7 +98,11 @@ internal fun TodayTileFace(tile: TodayTile, actions: TodayTileActions?, wide: Bo
         is TodayTile.Parcels -> ParcelTile(tile, actions?.onParcel, modifier)
         is TodayTile.Alarm -> AlarmTile(tile, modifier)
         is TodayTile.Notifications -> NotificationTile(tile, wide, actions?.onDigest, modifier)
-        is TodayTile.Events -> EventsTile(tile, actions?.onEvent, modifier)
+        is TodayTile.Events -> {
+            val next = tile.items.firstOrNull()
+            if (wide || next == null) EventsTile(tile, actions?.onEvent, modifier)
+            else NextEventTile(next, actions?.onEvent, modifier)
+        }
         is TodayTile.Spending -> SpendingTile(tile, modifier)
     }
 }
@@ -156,6 +160,17 @@ private fun NotificationTile(t: TodayTile.Notifications, wide: Boolean, onClick:
                 color = if (t.reply > 0) c.accentText else c.textSub,
             )
         }
+    }
+}
+
+@Composable
+private fun NextEventTile(item: TodayTile.Events.Item, onEvent: ((TodayTile.Events.Item) -> Unit)?, modifier: Modifier) {
+    val c = pu
+    Tile(modifier, onEvent?.let { open -> { open(item) } }, tr("View event", "일정 보기")) {
+        Text(tr("Next event", "다음 일정"), fontSize = 12.5.sp, color = c.textSub)
+        Text(item.time, style = MonoStyle, fontSize = 26.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-1).sp, maxLines = 1, color = c.text)
+        Text(item.title, fontSize = 14.sp, lineHeight = 18.sp, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

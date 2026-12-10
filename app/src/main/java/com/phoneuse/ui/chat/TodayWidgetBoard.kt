@@ -163,7 +163,7 @@ internal fun TodayWidgetBoard(
                             }
                             key(slot.kind) {
                                 val widget = Modifier.width(stride * slot.width - gap).heightIn(min = 88.dp).fillMaxHeight()
-                                val tile = byKind[slot.kind]?.let { if (slot.width == 2 && it is TodayTile.Events) it.copy(items = it.items.take(1)) else it }
+                                val tile = byKind[slot.kind]
                                 if (!editing && tile != null) {
                                     TodayTileFace(tile, actions, slot.width == 4, widget.editWidgetOnHold(slot.kind, onStartEditing))
                                 } else {
