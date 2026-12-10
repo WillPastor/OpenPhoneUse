@@ -62,6 +62,7 @@ import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.ReasoningEffort
 import com.phoneuse.app.SettingsStore
+import com.phoneuse.today.TodayLayout
 import com.phoneuse.app.ThemeMode
 import com.phoneuse.ui.chat.ChatPaneLayout
 import com.phoneuse.ui.chat.ChatPaneState
@@ -308,6 +309,14 @@ private fun AppRoot(
     val settings = AppGraph.settings
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var todayLayout by remember(settings) { mutableStateOf<TodayLayout?>(null) }
+    var todayLayoutReady by remember(settings) { mutableStateOf(false) }
+    LaunchedEffect(settings) {
+        settings.todayLayout.collect {
+            todayLayout = it
+            todayLayoutReady = true
+        }
+    }
     // Memory actions from the UI: a failure (disk full, locked DB) shows a toast instead of crashing the app.
     fun memoryAction(block: suspend () -> Unit) {
         scope.launch {
@@ -569,6 +578,17 @@ private fun AppRoot(
             val (owner, ownerDraft) = composer
             ChatScreen(
                 vm = vm,
+                todayLayout = todayLayout,
+                todayLayoutReady = todayLayoutReady,
+                onChangeTodayLayout = { initial, change ->
+                    scope.launch {
+                        try {
+                            settings.updateTodayLayout(initial, change)
+                        } catch (_: java.io.IOException) {
+                            Toast.makeText(context, tr("Couldn't save the Today layout", "오늘 화면 배치를 저장하지 못했어요"), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
                 current = owner,
                 attach = attach,
                 model = model,

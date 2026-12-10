@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.understand.Money
 import com.phoneuse.understand.ParcelStage
+import com.phoneuse.today.TodayKind
+import com.phoneuse.today.kind
 import com.phoneuse.today.TodaySummary
 import com.phoneuse.today.TodayTile
 import com.phoneuse.ui.theme.MonoStyle
@@ -45,28 +47,28 @@ class TodayTileActions(
  * side, then the events and the month's spending. Only the tiles [TodaySummary] returned are drawn.
  */
 @Composable
-fun TodayTiles(tiles: List<TodayTile>, actions: TodayTileActions) {
+fun TodayTiles(tiles: List<TodayTile>, actions: TodayTileActions, onEdit: ((TodayKind) -> Unit)? = null) {
     val parcels = tiles.filterIsInstance<TodayTile.Parcels>().firstOrNull()
     val alarm = tiles.filterIsInstance<TodayTile.Alarm>().firstOrNull()
     val notifications = tiles.filterIsInstance<TodayTile.Notifications>().firstOrNull()
     val events = tiles.filterIsInstance<TodayTile.Events>().firstOrNull()
     val spending = tiles.filterIsInstance<TodayTile.Spending>().firstOrNull()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        parcels?.let { ParcelTile(it, actions.onParcel, Modifier.fillMaxWidth()) }
+        parcels?.let { TodayTileFace(it, actions, false, Modifier.fillMaxWidth().editWidgetOnHold(it.kind, onEdit)) }
         if (alarm != null || notifications != null) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                alarm?.let { AlarmTile(it, Modifier.weight(1f).fillMaxHeight()) }
-                notifications?.let { NotificationTile(it, wide = false, actions.onDigest, Modifier.weight(1f).fillMaxHeight()) }
+                alarm?.let { TodayTileFace(it, actions, false, Modifier.weight(1f).fillMaxHeight().editWidgetOnHold(it.kind, onEdit)) }
+                notifications?.let { TodayTileFace(it, actions, false, Modifier.weight(1f).fillMaxHeight().editWidgetOnHold(it.kind, onEdit)) }
             }
         }
-        events?.let { EventsTile(it, actions.onEvent, Modifier.fillMaxWidth()) }
-        spending?.let { SpendingTile(it, Modifier.fillMaxWidth()) }
+        events?.let { TodayTileFace(it, actions, false, Modifier.fillMaxWidth().editWidgetOnHold(it.kind, onEdit)) }
+        spending?.let { TodayTileFace(it, actions, false, Modifier.fillMaxWidth().editWidgetOnHold(it.kind, onEdit)) }
     }
 }
 
 /** Board UnfoldedHome: parcels, alarm and replies in one row (2:1:1), then events and spending (1.2:1). */
 @Composable
-fun TodayTilesWide(tiles: List<TodayTile>, actions: TodayTileActions) {
+fun TodayTilesWide(tiles: List<TodayTile>, actions: TodayTileActions, onEdit: ((TodayKind) -> Unit)? = null) {
     val parcels = tiles.filterIsInstance<TodayTile.Parcels>().firstOrNull()
     val alarm = tiles.filterIsInstance<TodayTile.Alarm>().firstOrNull()
     val notifications = tiles.filterIsInstance<TodayTile.Notifications>().firstOrNull()
@@ -75,22 +77,34 @@ fun TodayTilesWide(tiles: List<TodayTile>, actions: TodayTileActions) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (parcels != null || alarm != null || notifications != null) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                parcels?.let { ParcelTile(it, actions.onParcel, Modifier.weight(2f).fillMaxHeight()) }
-                alarm?.let { AlarmTile(it, Modifier.weight(1f).fillMaxHeight()) }
-                notifications?.let { NotificationTile(it, wide = true, actions.onDigest, Modifier.weight(1f).fillMaxHeight()) }
+                parcels?.let { TodayTileFace(it, actions, true, Modifier.weight(2f).fillMaxHeight().editWidgetOnHold(it.kind, onEdit)) }
+                alarm?.let { TodayTileFace(it, actions, true, Modifier.weight(1f).fillMaxHeight().editWidgetOnHold(it.kind, onEdit)) }
+                notifications?.let { TodayTileFace(it, actions, true, Modifier.weight(1f).fillMaxHeight().editWidgetOnHold(it.kind, onEdit)) }
             }
         }
         if (events != null || spending != null) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                events?.let { EventsTile(it, actions.onEvent, Modifier.weight(1.2f).fillMaxHeight()) }
-                spending?.let { SpendingTile(it, Modifier.weight(1f).fillMaxHeight()) }
+                events?.let { TodayTileFace(it, actions, true, Modifier.weight(1.2f).fillMaxHeight().editWidgetOnHold(it.kind, onEdit)) }
+                spending?.let { TodayTileFace(it, actions, true, Modifier.weight(1f).fillMaxHeight().editWidgetOnHold(it.kind, onEdit)) }
             }
         }
     }
 }
 
+/** The same face is used for a live widget, a placement preview and the picker. */
 @Composable
-private fun ParcelTile(t: TodayTile.Parcels, onClick: () -> Unit, modifier: Modifier) {
+internal fun TodayTileFace(tile: TodayTile, actions: TodayTileActions?, wide: Boolean, modifier: Modifier = Modifier) {
+    when (tile) {
+        is TodayTile.Parcels -> ParcelTile(tile, actions?.onParcel, modifier)
+        is TodayTile.Alarm -> AlarmTile(tile, modifier)
+        is TodayTile.Notifications -> NotificationTile(tile, wide, actions?.onDigest, modifier)
+        is TodayTile.Events -> EventsTile(tile, actions?.onEvent, modifier)
+        is TodayTile.Spending -> SpendingTile(tile, modifier)
+    }
+}
+
+@Composable
+private fun ParcelTile(t: TodayTile.Parcels, onClick: (() -> Unit)?, modifier: Modifier) {
     val c = pu
     Tile(modifier, onClick, tr("Ask where my parcel is", "택배 어디쯤 왔는지 묻기")) {
         Row(Modifier.fillMaxWidth()) {
@@ -125,7 +139,7 @@ private fun AlarmTile(t: TodayTile.Alarm, modifier: Modifier) {
 }
 
 @Composable
-private fun NotificationTile(t: TodayTile.Notifications, wide: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun NotificationTile(t: TodayTile.Notifications, wide: Boolean, onClick: (() -> Unit)?, modifier: Modifier) {
     val c = pu
     Tile(modifier, onClick, tr("Open notification summary", "알림 요약 열기")) {
         if (wide && t.reply > 0) {
@@ -146,7 +160,7 @@ private fun NotificationTile(t: TodayTile.Notifications, wide: Boolean, onClick:
 }
 
 @Composable
-private fun EventsTile(t: TodayTile.Events, onEvent: (TodayTile.Events.Item) -> Unit, modifier: Modifier) {
+private fun EventsTile(t: TodayTile.Events, onEvent: ((TodayTile.Events.Item) -> Unit)?, modifier: Modifier) {
     val c = pu
     Tile(modifier, gap = 0) {
         Text(tr("Upcoming", "남은 일정"), Modifier.padding(bottom = 8.dp), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSub)
@@ -155,7 +169,7 @@ private fun EventsTile(t: TodayTile.Events, onEvent: (TodayTile.Events.Item) -> 
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(role = Role.Button, onClickLabel = tr("View event", "일정 보기")) { onEvent(item) }
+                    .then(if (onEvent == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = tr("View event", "일정 보기")) { onEvent(item) })
                     .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -1,5 +1,6 @@
 package com.phoneuse.ui.chat
 
+import androidx.activity.compose.BackHandler
 import com.phoneuse.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +25,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -42,9 +46,13 @@ import com.phoneuse.proactive.NudgeAction
 import com.phoneuse.proactive.NudgeLog
 import com.phoneuse.proactive.SentNudge
 import com.phoneuse.today.TodayTile
+import com.phoneuse.today.TodayKind
+import com.phoneuse.today.TodayLayout
+import com.phoneuse.today.kind
 import com.phoneuse.ui.home.NudgeCards
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
+import com.phoneuse.ui.theme.PuButton
 import com.phoneuse.ui.theme.pu
 import kotlinx.coroutines.delay
 import java.time.ZoneId
@@ -77,6 +85,11 @@ private val WIDE_HOME = 520.dp
  */
 @Composable
 fun HomeContent(
+    savedLayout: TodayLayout?,
+    layoutReady: Boolean,
+    onLayoutChange: (TodayLayout, (TodayLayout) -> TodayLayout) -> Unit,
+    editing: Boolean,
+    onEditingChange: (Boolean) -> Unit,
     latest: Conversation?,
     onQuickAction: (QuickAction) -> Unit,
     onContinue: (Long) -> Unit,
@@ -91,6 +104,18 @@ fun HomeContent(
 ) {
     val c = pu
     val zone = remember { ZoneId.systemDefault() }
+    var picker by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf<TodayKind?>(null) }
+    fun edit(kind: TodayKind?) {
+        if (!layoutReady) return
+        selected = kind
+        onEditingChange(true)
+    }
+    fun done() {
+        selected = null
+        onEditingChange(false)
+    }
+    BackHandler(enabled = editing && !picker, onBack = ::done)
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             value = System.currentTimeMillis()
@@ -99,6 +124,49 @@ fun HomeContent(
     }
     BoxWithConstraints(modifier) {
         val wide = maxWidth >= WIDE_HOME
+        val initial = remember(wide) { TodayLayout.default(wide) }
+        val layout = savedLayout ?: initial
+        @Composable
+        fun Header() = TodayHomeHeader(
+            date = homeDateLine(now, zone), editing = editing, ready = layoutReady,
+            onDone = ::done, onEdit = { edit(null) }, onAdd = { picker = true },
+        )
+        if (picker && layoutReady) {
+            TodayWidgetPicker(layout, onDismiss = { picker = false }) { kind, width ->
+                picker = false
+                onLayoutChange(initial) { it.put(kind, width) }
+                edit(kind)
+            }
+        }
+
+        @Composable
+        fun Board() {
+            TodayWidgetBoard(
+                tiles = tiles, actions = tileActions, wide = wide, layout = savedLayout,
+                editing = editing, selected = selected, onSelect = { selected = it }, onStartEditing = ::edit,
+                onMove = { kind, row, col -> onLayoutChange(initial) { it.move(kind, row, col) } },
+                onResize = { kind, width -> onLayoutChange(initial) { it.resize(kind, width) } },
+            )
+        }
+
+        if (editing && layoutReady) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Header()
+                Text(tr("Tap a widget to resize it. Touch and hold to drag it into an open space.", "위젯을 눌러 크기를 바꾸거나 길게 눌러 빈 곳으로 끌어 이동하세요."),
+                    Modifier.padding(vertical = 8.dp), color = c.textSub, fontSize = 13.sp)
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) { Board() }
+                TodayEditorFooter(
+                    slot = layout.slots.find { it.kind == selected },
+                    onResize = { kind, width -> onLayoutChange(initial) { it.resize(kind, width) } },
+                    onRemove = { kind ->
+                        onLayoutChange(initial) { it.remove(kind) }
+                        selected = null
+                    },
+                    onAdd = { picker = true },
+                )
+            }
+            return@BoxWithConstraints
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -106,16 +174,15 @@ fun HomeContent(
                 .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(if (wide) 18.dp else 22.dp),
         ) {
-            Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(homeDateLine(now, zone), style = MonoStyle, fontSize = 12.5.sp, color = c.textSub)
-                Text(tr("Today", "오늘 챙길 것"), fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, color = c.text)
-            }
+            Header()
 
             val nudges = remember(nudgeLog, now) { NudgeLog.active(nudgeLog, now) }
             if (nudges.isNotEmpty()) NudgeCards(nudges, now, onNudgeAction, onNudgeClose)
 
-            if (tiles.isNotEmpty()) {
-                if (wide) TodayTilesWide(tiles, tileActions) else TodayTiles(tiles, tileActions)
+            if (layoutReady && layout.slots.isEmpty()) {
+                PuButton(tr("Add your first widget", "첫 위젯 추가"), { picker = true }, Modifier.fillMaxWidth())
+            } else if (layoutReady && tiles.any { tile -> layout.slots.any { it.kind == tile.kind } }) {
+                Board()
             }
 
             if (wide) {

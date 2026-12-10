@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import com.phoneuse.files.AttachmentStore
 import com.phoneuse.phone.NotificationStore
 import com.phoneuse.proactive.ProactiveSystem
 import com.phoneuse.today.TodayLoader
+import com.phoneuse.today.TodayLayout
 import com.phoneuse.today.TodaySummary
 import com.phoneuse.today.TodayTile
 import com.phoneuse.ui.home.runNudgeAction
@@ -93,6 +95,9 @@ enum class ChatPaneLayout {
 @Composable
 fun ChatScreen(
     vm: ChatViewModel,
+    todayLayout: TodayLayout?,
+    todayLayoutReady: Boolean,
+    onChangeTodayLayout: (TodayLayout, (TodayLayout) -> TodayLayout) -> Unit,
     current: Long?,
     attach: AttachActions,
     model: String,
@@ -141,6 +146,9 @@ fun ChatScreen(
     }
 
     val home = current == null && messages.isEmpty()
+    var editingToday by rememberSaveable(home) { mutableStateOf(false) }
+    // A pending question or running task keeps its composer and stop controls.
+    val fullEditor = home && editingToday && !running && card == null && !attach.busy()
     val listState = paneState.listState(current)
     // Newest content is item 0 of the reversed list. The list keeps its position by item key, so a new
     // message would land below the screen: follow new messages and the start/end of a live answer.
@@ -177,7 +185,7 @@ fun ChatScreen(
     Column(modifier.fillMaxSize().background(c.bg)) {
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
-        } else {
+        } else if (!fullEditor) {
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() })
         }
 
@@ -202,13 +210,18 @@ fun ChatScreen(
                 val proactive = remember { ProactiveSystem.get(context) }
                 val nudgeLog by proactive.log.entries.collectAsState()
                 HomeContent(
+                    savedLayout = todayLayout,
+                    layoutReady = todayLayoutReady,
+                    onLayoutChange = onChangeTodayLayout,
+                    editing = editingToday,
+                    onEditingChange = { editingToday = it },
                     latest = conversations.firstOrNull(),
                     onQuickAction = { qa ->
                         onInput(TextFieldValue(qa.prompt, TextRange(qa.prompt.length)))
                         focusRequest++
                     },
                     onContinue = { vm.select(it) },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = if (fullEditor) Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier.fillMaxSize(),
                     tiles = tiles,
                     tileActions = TodayTileActions(
                         onParcel = {
@@ -246,6 +259,7 @@ fun ChatScreen(
             }
         }
 
+        if (fullEditor) return@Column
         Column(
             Modifier
                 .fillMaxWidth()

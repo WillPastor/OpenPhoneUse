@@ -13,6 +13,7 @@ import com.phoneuse.agent.AnswerLength
 import com.phoneuse.agent.Personalization
 import com.phoneuse.security.KeystoreSecretBox
 import com.phoneuse.security.SecretBox
+import com.phoneuse.today.TodayLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -147,6 +148,23 @@ class SettingsStore internal constructor(
 
     val themeMode: Flow<ThemeMode> = store.data.map { prefs ->
         prefs[THEME]?.let { s -> ThemeMode.entries.firstOrNull { it.name == s } } ?: ThemeMode.SYSTEM
+    }
+
+    /** Null until the first layout change. Homes in that state keep their stock, data-dependent arrangement. */
+    val todayLayout: Flow<TodayLayout?> = store.data.map { prefs -> prefs.savedTodayLayout() }
+
+    private fun Preferences.savedTodayLayout(): TodayLayout? = when (val value = asMap()[TODAY_LAYOUT]) {
+        null -> null
+        is String -> TodayLayout.decode(value)
+        else -> TodayLayout(emptyList())
+    }
+
+    suspend fun updateTodayLayout(initial: TodayLayout, change: (TodayLayout) -> TodayLayout) {
+        store.edit { prefs ->
+            val current = prefs.savedTodayLayout() ?: initial
+            val updated = change(current)
+            if (updated != current) prefs[TODAY_LAYOUT] = updated.encode()
+        }
     }
 
     /** Settings "대화 기록 보관": days to keep a conversation after its last message; 0 = forever (the default). */
@@ -458,6 +476,7 @@ class SettingsStore internal constructor(
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val REASONING = stringPreferencesKey("reasoning_effort")
         private val THEME = stringPreferencesKey("theme_mode")
+        private val TODAY_LAYOUT = stringPreferencesKey("today_layout")
         private val WEB_SEARCH = booleanPreferencesKey("web_search")
         private val ROUTINE_LIGHT = booleanPreferencesKey("routine_light_model")
         private val HELPER = booleanPreferencesKey("helper_model")
