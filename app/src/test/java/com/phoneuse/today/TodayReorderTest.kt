@@ -48,13 +48,68 @@ class TodayReorderTest {
         assertEquals(listOf(middle.copy(row = 0), drop, tall.copy(row = 3), last), layout.previewPlacement(picked, drop)?.slots)
     }
 
-    @Test fun anImpossibleMoveAndAnOccupiedCornerResizeKeepTheSavedLayoutIntact() {
+    @Test fun anImpossibleMoveKeepsTheSavedLayoutIntact() {
         val picked = TodaySlot(ALARM, 0, 0, 4)
         val tall = TodaySlot(EVENTS, 1, 0, 4, 4)
         val layout = TodayLayout(listOf(picked, tall))
         assertNull(layout.previewPlacement(picked, picked.copy(row = 3)))
-        assertNull(row.previewPlacement(left, left.copy(width = 3)))
         assertEquals(listOf(picked, tall), layout.slots)
+    }
+
+    @Test fun eachCornerCanGrowDiagonallyAndPushAFacingTileOneRow() {
+        val picked = TodaySlot(ALARM, 3, 1, 2)
+        val fixed = TodaySlot(SPENDING, 6, 0, 3)
+        for (corner in TodayCorner.entries) {
+            val dy = if (corner.top) -1 else 1
+            val dx = if (corner.left) -1 else 1
+            val neighbor = TodaySlot(EVENTS, picked.row + dy, 0, 4)
+            val original = TodayLayout(listOf(picked, neighbor, fixed))
+            val grown = picked.resized(corner, dx, dy)
+            val preview = requireNotNull(original.previewPlacement(picked, grown))
+            assertEquals(corner.name, setOf(
+                picked.copy(row = if (corner.top) 2 else 3, col = if (corner.left) 0 else 1, width = 3, height = 2),
+                neighbor.copy(row = neighbor.row + dy), fixed,
+            ), preview.slots.toSet())
+            assertSame(original, original.previewPlacement(picked, picked))
+            assertEquals(listOf(picked, neighbor, fixed), original.slots)
+        }
+    }
+
+    @Test fun anEquallyNearHoleInTheDirectionOfGrowthTakesPriority() {
+        val picked = TodaySlot(ALARM, 2, 0, 2)
+        val neighbor = TodaySlot(EVENTS, 3, 1, 2)
+        val original = TodayLayout(listOf(picked, neighbor))
+        val grown = picked.resized(TodayCorner.BOTTOM_RIGHT, 0, 1)
+        // Both one row down and one column right would clear the new footprint.
+        assertEquals(listOf(grown, neighbor.copy(row = 4)), original.previewPlacement(picked, grown)?.slots)
+    }
+
+    @Test fun wideningEitherTileInAFullTopRowMovesItsPartnerDown() {
+        val pair = listOf(left.copy(row = 0), right.copy(row = 0))
+        val original = TodayLayout(pair + untouched)
+        for ((picked, partner) in listOf(pair[0] to pair[1], pair[1] to pair[0])) {
+            val grown = if (picked.col == 0) picked.resized(TodayCorner.BOTTOM_RIGHT, 1, 0)
+                else picked.resized(TodayCorner.TOP_LEFT, -1, 0)
+            assertEquals(listOf(grown, partner.copy(row = 1), untouched), original.previewPlacement(picked, grown)?.slots)
+        }
+    }
+
+    @Test fun growingPastTheNextTileDoesNotPushASecondTileWhenAHoleIsAvailable() {
+        val picked = TodaySlot(ALARM, 0, 0, 4)
+        val neighbor = TodaySlot(EVENTS, 1, 0, 4)
+        val fixed = TodaySlot(PARCELS, 2, 0, 4)
+        val original = TodayLayout(listOf(picked, neighbor, fixed))
+        val grown = picked.resized(TodayCorner.BOTTOM_LEFT, 0, 1)
+        assertEquals(listOf(grown, fixed, neighbor.copy(row = 3)), original.previewPlacement(picked, grown)?.slots)
+    }
+
+    @Test fun aPackedBoardCannotGrowATileByDiscardingOrShrinkingANeighbor() {
+        val picked = left.copy(row = 0)
+        val neighbor = right.copy(row = 0)
+        val rest = TodaySlot(PARCELS, 1, 0, 4, TodayLayout.MAX_ROWS - 1)
+        val original = TodayLayout(listOf(picked, neighbor, rest))
+        assertNull(original.previewPlacement(picked, picked.resized(TodayCorner.TOP_RIGHT, 1, 0)))
+        assertEquals(listOf(picked, neighbor, rest), original.slots)
     }
 
     @Test fun validatesTheGestureOriginAndBoundsAndUsesOrdinaryPlacementForFreeSpace() {

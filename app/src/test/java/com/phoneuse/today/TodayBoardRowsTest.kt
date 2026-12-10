@@ -109,4 +109,16 @@ class TodayBoardRowsTest {
         assertTrue(projection.needsMaterialization(shifted))
         assertEquals(after, projection.place(saved, previous, after))
     }
+
+    @Test fun aCornerResizeAcrossFoldedRowsCommitsItsDisplacedNeighborInTheSameWrite() {
+        val grown = events.resized(TodayCorner.BOTTOM_RIGHT, 1, 1)
+        val preview = requireNotNull(before.previewPlacement(events, grown))
+        val concurrent = layout.move(PARCELS, 1, 0)
+        val written = rows.place(concurrent, before, preview)
+        assertEquals(listOf(grown, alarm.copy(row = 2), parcels.copy(row = 6, col = 0)),
+            TodayLayout.decode(written.encode()).slots)
+
+        val removedNeighbor = layout.remove(ALARM)
+        assertSame(removedNeighbor, rows.place(removedNeighbor, before, preview))
+    }
 }
