@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import com.phoneuse.security.SecretBox
+import com.phoneuse.today.TodayCorner
 import com.phoneuse.today.TodayKind
 import com.phoneuse.today.TodayLayout
 import com.phoneuse.today.TodaySlot
@@ -51,6 +52,14 @@ class TodayLayoutSettingsTest {
         val slots = reopen().todayLayout.first()!!.slots
         assertEquals(setOf(TodayKind.EVENTS, TodayKind.ALARM, TodayKind.SPENDING), slots.map { it.kind }.toSet())
         assertEquals(listOf(0 to 0, 1 to 0, 1 to 2), slots.map { it.row to it.col })
+    }
+
+    @Test fun cornerResizeSurvivesReopeningAndAnOlderDragCannotOverwriteIt() = runBlocking {
+        val original = initial.slots.single()
+        val resized = original.resized(TodayCorner.BOTTOM_RIGHT, -1, 1)
+        reopen().updateTodayLayout(initial) { it.place(original, resized) }
+        reopen().updateTodayLayout(initial) { it.place(original, original.copy(row = 3)) }
+        assertEquals(listOf(TodaySlot(TodayKind.SPENDING, 0, 0, 3, 2)), reopen().todayLayout.first()!!.slots)
     }
 
     @Test fun aDamagedPreferenceKeepsPrivateCardsHiddenAndCanBeReplaced() = runBlocking {

@@ -19,6 +19,19 @@ class TodayLayoutTest {
         assertEquals(firstRows + listOf(TodaySlot(EVENTS, 2, 0, 2), TodaySlot(SPENDING, 2, 2, 2)), TodayLayout.default(true).slots)
     }
 
+    @Test fun unsavedHomesPutAvailableKindsFirstAndKeepTheirPositionsWhenEditingStarts() {
+        val available = setOf(NOTIFICATIONS, SPENDING)
+        for (wide in listOf(false, true)) {
+            val slots = TodayLayout.default(wide, available).slots
+            assertEquals(listOf(TodaySlot(NOTIFICATIONS, 0, 0, 4), TodaySlot(SPENDING, 1, 0, 4)), slots.take(2))
+            assertEquals(TodayKind.entries.toSet(), slots.map { it.kind }.toSet())
+            assertTrue(slots.drop(2).all { it.row >= 2 })
+            assertEquals(TodayLayout.default(wide), TodayLayout.default(wide, TodayKind.entries.toSet()))
+        }
+        val pair = TodayLayout.default(true, setOf(EVENTS, SPENDING)).slots.take(2)
+        assertEquals(listOf(TodaySlot(EVENTS, 0, 0, 2), TodaySlot(SPENDING, 0, 2, 2)), pair)
+    }
+
     @Test fun moveLeavesGapsAndCanOverlapItsOldPosition() {
         val layout = pair.move(ALARM, 3, 1)
         assertEquals(listOf(TodaySlot(EVENTS, 0, 2, 2), TodaySlot(ALARM, 3, 1, 2)), layout.slots)
@@ -38,7 +51,7 @@ class TodayLayoutTest {
             resized.slots,
         )
         assertEquals(resized, resized.put(EVENTS, 4))
-        assertEquals(resized, resized.resize(EVENTS, 3))
+        assertEquals(TodaySlot(EVENTS, 0, 0, 3), resized.resize(EVENTS, 3).slots.first())
         assertEquals(TodaySlot(EVENTS, 0, 0, 2), resized.resize(EVENTS, 2).slots.first())
     }
 
@@ -46,6 +59,51 @@ class TodayLayoutTest {
         val last = TodayLayout.MAX_ROWS - 1
         val layout = pair.move(ALARM, last, 0).move(EVENTS, last, 2).resize(ALARM, 4)
         assertEquals(listOf(TodaySlot(EVENTS, 0, 0, 2), TodaySlot(ALARM, last, 0, 4)), layout.slots)
+    }
+
+    @Test fun draggingEachCornerKeepsItsOppositeCornerFixed() {
+        val slot = TodaySlot(ALARM, 2, 1, 2, 2)
+        assertEquals(TodaySlot(ALARM, 1, 0, 3, 3), slot.resized(TodayCorner.TOP_LEFT, -1, -1))
+        assertEquals(TodaySlot(ALARM, 1, 1, 3, 3), slot.resized(TodayCorner.TOP_RIGHT, 1, -1))
+        assertEquals(TodaySlot(ALARM, 2, 0, 3, 3), slot.resized(TodayCorner.BOTTOM_LEFT, -1, 1))
+        assertEquals(TodaySlot(ALARM, 2, 1, 3, 3), slot.resized(TodayCorner.BOTTOM_RIGHT, 1, 1))
+    }
+
+    @Test fun resizingClampsEachAxisIndependentlyAtTheEdgesAndMinimumSize() {
+        val slot = TodaySlot(ALARM, 2, 1, 2, 2)
+        assertEquals(TodaySlot(ALARM, 0, 0, 3, 4), slot.resized(TodayCorner.TOP_LEFT, Int.MIN_VALUE, Int.MIN_VALUE))
+        assertEquals(TodaySlot(ALARM, 3, 1, 2, 1), slot.resized(TodayCorner.TOP_LEFT, Int.MAX_VALUE, Int.MAX_VALUE))
+        assertEquals(TodaySlot(ALARM, 2, 1, 3, 1), slot.resized(TodayCorner.BOTTOM_RIGHT, Int.MAX_VALUE, Int.MIN_VALUE))
+        assertEquals(TodaySlot(ALARM, 2, 1, 2, TodayLayout.MAX_ROWS - 2), slot.resized(TodayCorner.BOTTOM_RIGHT, Int.MIN_VALUE, Int.MAX_VALUE))
+    }
+
+    @Test fun movingAndResizingUseTheWholeRectangleAndKeepOtherTilesInPlace() {
+        val alarm = TodaySlot(ALARM, 0, 0, 2, 2)
+        val events = TodaySlot(EVENTS, 2, 2, 2, 2)
+        val layout = TodayLayout(listOf(alarm, events))
+        val expanded = alarm.resized(TodayCorner.BOTTOM_RIGHT, 1, 1)
+        assertFalse(layout.canPlace(expanded))
+        assertEquals(layout, layout.place(alarm, expanded))
+        assertFalse(layout.canPlace(ALARM, 1, 1, 2))
+        assertEquals(layout, layout.move(ALARM, 1, 1))
+        val shifted = alarm.copy(row = 1)
+        assertEquals(listOf(shifted, events), layout.move(ALARM, 1, 0).slots)
+        val wide = alarm.resized(TodayCorner.BOTTOM_RIGHT, 1, 0)
+        val resized = layout.place(alarm, wide)
+        assertEquals(listOf(wide, events), resized.slots)
+        assertEquals(resized, resized.place(alarm, shifted))
+        assertEquals(resized.remove(ALARM), resized.remove(ALARM).place(alarm, shifted))
+        assertEquals(TodaySlot(SPENDING, 2, 0, 2), resized.put(SPENDING, 2).slots[1])
+    }
+
+    @Test fun oldSlotsDefaultToOneRowAndTallSlotsSurviveReopening() {
+        val saved = """{"known":["PARCELS","ALARM","EVENTS","SPENDING","NOTIFICATIONS"],"slots":[
+            {"kind":"ALARM","row":3,"col":1,"width":2}]}"""
+        val old = TodaySlot(ALARM, 3, 1, 2)
+        val layout = TodayLayout.decode(saved)
+        assertEquals(listOf(old), layout.slots)
+        val updated = layout.place(old.resized(TodayCorner.TOP_LEFT, -1, -2))
+        assertEquals(listOf(TodaySlot(ALARM, 1, 0, 3, 3)), TodayLayout.decode(updated.encode()).slots)
     }
 
     @Test fun addingFillsTheFirstFittingHoleAndRemovingAllStaysEmpty() {
@@ -63,10 +121,10 @@ class TodayLayoutTest {
         val saved = """{"known":["PARCELS","ALARM","EVENTS","SPENDING","OLD_KIND"],"slots":[
             {"kind":"OLD_KIND","row":0,"col":0,"width":2},
             {"kind":"ALARM","row":0,"col":2,"width":2},
-            {"kind":"EVENTS","row":3,"col":0,"width":4}]}"""
+            {"kind":"EVENTS","row":3,"col":0,"width":4,"height":2}]}"""
         val layout = TodayLayout.decode(saved)
         assertEquals(
-            listOf(TodaySlot(ALARM, 0, 2, 2), TodaySlot(EVENTS, 3, 0, 4), TodaySlot(NOTIFICATIONS, 4, 0, 4)),
+            listOf(TodaySlot(ALARM, 0, 2, 2), TodaySlot(EVENTS, 3, 0, 4, 2), TodaySlot(NOTIFICATIONS, 5, 0, 4)),
             layout.slots,
         )
         assertEquals(layout, TodayLayout.decode(layout.encode()))
@@ -74,12 +132,13 @@ class TodayLayoutTest {
 
     @Test fun invalidSavedSlotsCannotOverlapOrPushCardsOutsideTheBoard() {
         val saved = """{"known":["PARCELS","ALARM","NOTIFICATIONS","EVENTS","SPENDING"],"slots":[
-            {"kind":"ALARM","row":0,"col":0,"width":2},
+            {"kind":"ALARM","row":0,"col":0,"width":2,"height":2},
             {"kind":"ALARM","row":1,"col":0,"width":2},
-            {"kind":"EVENTS","row":0,"col":1,"width":2},
+            {"kind":"EVENTS","row":1,"col":1,"width":2},
+            {"kind":"NOTIFICATIONS","row":2,"col":0,"width":2,"height":2147483647},
             {"kind":"SPENDING","row":0,"col":2147483647,"width":4},
             {"kind":"PARCELS","row":-1,"col":0,"width":4}]}"""
-        assertEquals(listOf(TodaySlot(ALARM, 0, 0, 2)), TodayLayout.decode(saved).slots)
+        assertEquals(listOf(TodaySlot(ALARM, 0, 0, 2, 2)), TodayLayout.decode(saved).slots)
         assertTrue(TodayLayout.decode("truncated").slots.isEmpty())
         assertTrue(TodayLayout.decode("""{"known":[],"slots":[]}""").slots.isEmpty())
         assertTrue(TodayLayout.decode("""{"known":["GARBLED"],"slots":[]}""").slots.isEmpty())

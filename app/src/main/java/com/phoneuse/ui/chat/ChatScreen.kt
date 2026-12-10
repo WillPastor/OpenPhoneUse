@@ -185,7 +185,7 @@ fun ChatScreen(
     Column(modifier.fillMaxSize().background(c.bg)) {
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
-        } else if (!fullEditor) {
+        } else {
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() })
         }
 

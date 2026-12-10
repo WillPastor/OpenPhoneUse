@@ -16,12 +16,31 @@ val TodayTile.kind: TodayKind
         is TodayTile.Spending -> TodayKind.SPENDING
     }
 
-/** Row and column are zero-based. Widgets are one row tall and two or four columns wide. */
-data class TodaySlot(val kind: TodayKind, val row: Int, val col: Int, val width: Int) {
-    internal fun fitsGrid() = (width == 2 || width == 4) && row in 0 until TodayLayout.MAX_ROWS &&
-        col in 0..(TodayLayout.COLUMNS - width)
+enum class TodayCorner(val left: Boolean, val top: Boolean) {
+    TOP_LEFT(true, true), TOP_RIGHT(false, true), BOTTOM_LEFT(true, false), BOTTOM_RIGHT(false, false)
+}
 
-    internal fun overlaps(other: TodaySlot) = row == other.row && col < other.col + other.width && other.col < col + width
+/** A rectangle in grid cells. Row and column are zero-based. */
+data class TodaySlot(val kind: TodayKind, val row: Int, val col: Int, val width: Int, val height: Int = 1) {
+    internal fun fitsGrid() = width in TodayLayout.MIN_WIDTH..TodayLayout.COLUMNS && height in 1..TodayLayout.MAX_ROWS &&
+        row in 0..(TodayLayout.MAX_ROWS - height) && col in 0..(TodayLayout.COLUMNS - width)
+
+    internal fun overlaps(other: TodaySlot) =
+        row < other.row + other.height && other.row < row + height && col < other.col + other.width && other.col < col + width
+
+    /** Move the selected edges by whole cells, keeping the opposite corner fixed. */
+    fun resized(corner: TodayCorner, deltaCols: Int, deltaRows: Int): TodaySlot {
+        val dx = if (corner.left) deltaCols.coerceIn(-col, width - TodayLayout.MIN_WIDTH)
+            else deltaCols.coerceIn(TodayLayout.MIN_WIDTH - width, TodayLayout.COLUMNS - col - width)
+        val dy = if (corner.top) deltaRows.coerceIn(-row, height - 1)
+            else deltaRows.coerceIn(1 - height, TodayLayout.MAX_ROWS - row - height)
+        return copy(
+            col = if (corner.left) col + dx else col,
+            row = if (corner.top) row + dy else row,
+            width = if (corner.left) width - dx else width + dx,
+            height = if (corner.top) height - dy else height + dy,
+        )
+    }
 }
 
 data class TodayLayout(val slots: List<TodaySlot>) {
@@ -31,27 +50,38 @@ data class TodayLayout(val slots: List<TodaySlot>) {
         require(slots.indices.none { i -> (0 until i).any { j -> slots[i].overlaps(slots[j]) } })
     }
 
-    fun canPlace(kind: TodayKind, row: Int, col: Int, width: Int): Boolean {
-        val candidate = TodaySlot(kind, row, col, width)
-        return candidate.fitsGrid() && slots.none { it.kind != kind && it.overlaps(candidate) }
+    fun canPlace(candidate: TodaySlot): Boolean =
+        candidate.fitsGrid() && slots.none { it.kind != candidate.kind && it.overlaps(candidate) }
+
+    fun canPlace(kind: TodayKind, row: Int, col: Int, width: Int) =
+        canPlace(TodaySlot(kind, row, col, width, slots.find { it.kind == kind }?.height ?: 1))
+
+    /** Recheck the preview against the current layout when the finger lifts. */
+    fun place(original: TodaySlot, candidate: TodaySlot): TodayLayout {
+        if (original == candidate || original.kind != candidate.kind || original !in slots || !canPlace(candidate)) return this
+        return replace(candidate)
+    }
+
+    fun place(candidate: TodaySlot): TodayLayout {
+        val original = slots.find { it.kind == candidate.kind } ?: return this
+        return place(original, candidate)
     }
 
     fun move(kind: TodayKind, row: Int, col: Int): TodayLayout {
         val old = slots.find { it.kind == kind } ?: return this
-        if (!canPlace(kind, row, col, old.width)) return this
-        return replace(old.copy(row = row, col = col))
+        return place(old, old.copy(row = row, col = col))
     }
 
-    /** Growing to four columns keeps this row. Only neighbors it covers move, into the first space below. */
+    /** Choosing a preset width keeps this row. Only covered neighbors move, into the first space below. */
     fun resize(kind: TodayKind, width: Int): TodayLayout {
         val old = slots.find { it.kind == kind } ?: return this
-        if ((width != 2 && width != 4) || width == old.width) return this
+        if (width !in MIN_WIDTH..COLUMNS || width == old.width) return this
         val resized = old.copy(col = minOf(old.col, COLUMNS - width), width = width)
         val others = slots.filter { it.kind != kind }
         val (covered, untouched) = others.partition { it.overlaps(resized) }
         val placed = (untouched + resized).toMutableList()
         for (neighbor in covered) {
-            placed += firstSpace(neighbor.kind, neighbor.width, placed, old.row + 1) ?: return this
+            placed += firstSpace(neighbor.kind, neighbor.width, placed, old.row + old.height, neighbor.height) ?: return this
         }
         return ordered(placed)
     }
@@ -59,7 +89,7 @@ data class TodayLayout(val slots: List<TodaySlot>) {
     fun remove(kind: TodayKind) = TodayLayout(slots.filter { it.kind != kind })
 
     fun put(kind: TodayKind, width: Int): TodayLayout {
-        if (width != 2 && width != 4) return this
+        if (width !in MIN_WIDTH..COLUMNS) return this
         if (slots.any { it.kind == kind }) return resize(kind, width)
         val slot = firstSpace(kind, width, slots) ?: return this
         return ordered(slots + slot)
@@ -72,12 +102,13 @@ data class TodayLayout(val slots: List<TodaySlot>) {
         SavedLayout.serializer(),
         SavedLayout(
             TodayKind.entries.map { it.name },
-            slots.map { SavedSlot(it.kind.name, it.row, it.col, it.width) },
+            slots.map { SavedSlot(it.kind.name, it.row, it.col, it.width, it.height) },
         ),
     )
 
     companion object {
         const val COLUMNS = 4
+        const val MIN_WIDTH = 2
         // One more row with each new widget kind leaves room to append it on upgrade, even on a full last row.
         val MAX_ROWS = TodayKind.entries.size + 2
 
@@ -85,18 +116,18 @@ data class TodayLayout(val slots: List<TodaySlot>) {
         private val order = compareBy<TodaySlot> { it.row }.thenBy { it.col }
         private fun ordered(slots: List<TodaySlot>) = TodayLayout(slots.sortedWith(order))
 
-        private fun firstSpace(kind: TodayKind, width: Int, placed: List<TodaySlot>, startRow: Int = 0): TodaySlot? {
+        private fun firstSpace(kind: TodayKind, width: Int, placed: List<TodaySlot>, startRow: Int = 0, height: Int = 1): TodaySlot? {
             for (offset in 0 until MAX_ROWS) {
                 val row = (startRow + offset) % MAX_ROWS
+                if (row + height > MAX_ROWS) continue
                 for (col in 0..(COLUMNS - width)) {
-                    val slot = TodaySlot(kind, row, col, width)
+                    val slot = TodaySlot(kind, row, col, width, height)
                     if (placed.none { it.overlaps(slot) }) return slot
                 }
             }
             return null
         }
 
-        /** The editor uses two supported widths, including on wide homes whose stock uses unequal weights. */
         fun default(wide: Boolean) = TodayLayout(
             listOf(
                 TodaySlot(TodayKind.PARCELS, 0, 0, 4),
@@ -106,6 +137,25 @@ data class TodayLayout(val slots: List<TodaySlot>) {
                 if (wide) TodaySlot(TodayKind.SPENDING, 2, 2, 2) else TodaySlot(TodayKind.SPENDING, 3, 0, 4),
             ),
         )
+
+        /** Keep visible widgets in their stock row groups; reserve a place for inactive kinds after them. */
+        fun default(wide: Boolean, available: Set<TodayKind>): TodayLayout {
+            val rows = default(wide).slots.groupBy { it.row }.values
+            val placed = mutableListOf<TodaySlot>()
+            var row = 0
+            for (active in listOf(true, false)) {
+                for (group in rows) {
+                    val members = group.filter { (it.kind in available) == active }
+                    if (members.isEmpty()) continue
+                    for (slot in members) {
+                        placed += if (active && members.size == 1) slot.copy(row = row, col = 0, width = COLUMNS)
+                            else slot.copy(row = row)
+                    }
+                    row++
+                }
+            }
+            return TodayLayout(placed)
+        }
 
         internal fun decode(raw: String): TodayLayout {
             val saved = try {
@@ -118,14 +168,14 @@ data class TodayLayout(val slots: List<TodaySlot>) {
             val placed = mutableListOf<TodaySlot>()
             for (entry in saved.slots) {
                 val kind = byName[entry.kind] ?: continue
-                val slot = TodaySlot(kind, entry.row, entry.col, entry.width)
+                val slot = TodaySlot(kind, entry.row, entry.col, entry.width, entry.height)
                 if (slot.fitsGrid() && placed.none { it.kind == kind || it.overlaps(slot) }) placed += slot
             }
             // An unreadable catalog cannot tell which absent widgets the user had hidden.
             if (saved.known.none { it in byName }) return ordered(placed)
             for (kind in TodayKind.entries) {
                 if (kind.name in saved.known || placed.any { it.kind == kind }) continue
-                val nextRow = (placed.maxOfOrNull { it.row } ?: -1) + 1
+                val nextRow = placed.maxOfOrNull { it.row + it.height } ?: 0
                 val slot = firstSpace(kind, COLUMNS, placed, nextRow) ?: continue
                 placed += slot
             }
@@ -138,4 +188,4 @@ data class TodayLayout(val slots: List<TodaySlot>) {
 private data class SavedLayout(val known: List<String>, val slots: List<SavedSlot>)
 
 @Serializable
-private data class SavedSlot(val kind: String, val row: Int, val col: Int, val width: Int)
+private data class SavedSlot(val kind: String, val row: Int, val col: Int, val width: Int, val height: Int = 1)

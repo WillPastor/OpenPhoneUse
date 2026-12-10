@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,8 +26,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,7 +53,6 @@ import com.phoneuse.today.TodayTile
 import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.PuButton
 import com.phoneuse.ui.theme.PuIcons
-import com.phoneuse.ui.theme.Segmented
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.understand.ParcelStage
 
@@ -121,7 +121,7 @@ internal fun TodayWidgetPicker(layout: TodayLayout, onDismiss: () -> Unit, onPic
                                 keyboard?.hide()
                             }
                             if (open) {
-                                WidgetPreview(kind, layout.slots.firstOrNull { it.kind == kind }?.width) { width ->
+                                WidgetPreview(kind, layout) { width ->
                                     onPick(kind, width)
                                 }
                             }
@@ -152,41 +152,45 @@ private fun KindRow(kind: TodayKind, open: Boolean, onClick: () -> Unit) {
             Icon(icon, null, Modifier.size(20.dp), tint = pu.textSub)
         }
         Text(kind.displayName(), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = pu.text)
-        Text(tr("2 sizes", "크기 2개"), fontSize = 12.sp, color = pu.textSub)
         Icon(if (open) PuIcons.ChevronUp else PuIcons.ChevronDown, null, Modifier.size(16.dp), tint = pu.textSub)
     }
 }
 
 @Composable
-private fun WidgetPreview(kind: TodayKind, placedWidth: Int?, onPick: (Int) -> Unit) {
-    var width by rememberSaveable(kind, placedWidth) { mutableIntStateOf(placedWidth ?: if (kind == TodayKind.EVENTS) 4 else 2) }
-    val label = when (placedWidth) {
-        null -> tr("Add to Today", "오늘에 추가")
-        width -> tr("View on Today", "오늘에서 보기")
-        else -> tr("Apply size", "크기 적용")
+private fun WidgetPreview(kind: TodayKind, layout: TodayLayout, onPick: (Int) -> Unit) {
+    val placed = layout.slots.firstOrNull { it.kind == kind }
+    val preferred = when (kind) {
+        TodayKind.EVENTS, TodayKind.PARCELS, TodayKind.SPENDING -> 4
+        else -> 2
+    }
+    val availableWidth = remember(kind, layout) {
+        placed?.width ?: (preferred downTo 2).firstOrNull { layout.put(kind, it) != layout }
+    }
+    val width = availableWidth ?: preferred
+    val label = when {
+        placed != null -> tr("View on Today", "오늘에서 보기")
+        availableWidth == null -> tr("No space", "공간 없음")
+        else -> tr("Add to Today", "오늘에 추가")
     }
     Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(
             Modifier.fillMaxWidth().background(pu.sunken, RoundedCornerShape(14.dp)).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(tr("Sample preview", "예시 미리보기"), fontSize = 12.sp, color = pu.textSub)
+            Text(tr("Sample · $width × 1", "예시 · $width × 1"), fontSize = 12.sp, color = pu.textSub)
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 TodayTileFace(
-                    sampleTile(kind, width), actions = null, wide = width == 4,
-                    modifier = Modifier.fillMaxWidth(width / 4f),
+                    sampleTile(kind), actions = null, width = width, height = 1,
+                    modifier = Modifier.fillMaxWidth(width.toFloat() / TodayLayout.COLUMNS).height(todayWidgetRowHeight),
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Segmented(listOf(2 to "2 × 1", 4 to "4 × 1"), width, { width = it }, Modifier.weight(1f))
-            PuButton(label, { onPick(width) }, Modifier.weight(1f), fontSize = 14, maxLines = 2)
-        }
+        PuButton(label, { onPick(width) }, Modifier.fillMaxWidth(), enabled = availableWidth != null, fontSize = 14)
     }
 }
 
 /** Static examples keep the picker useful before a widget has data, including when permission is missing. */
-private fun sampleTile(kind: TodayKind, width: Int): TodayTile = when (kind) {
+private fun sampleTile(kind: TodayKind): TodayTile = when (kind) {
     TodayKind.ALARM -> TodayTile.Alarm(tr("Tomorrow morning", "내일 아침"), "07:00")
     TodayKind.PARCELS -> TodayTile.Parcels(1, tr("UPS · Out for delivery", "CJ대한통운 · 배송 출발"), ParcelStage.OUT_FOR_DELIVERY)
     TodayKind.NOTIFICATIONS -> TodayTile.Notifications(unread = 6, reply = 1)
@@ -194,7 +198,7 @@ private fun sampleTile(kind: TodayKind, width: Int): TodayTile = when (kind) {
         listOf(
             TodayTile.Events.Item("14:30", tr("Design review", "디자인 검토"), 0L),
             TodayTile.Events.Item("17:00", tr("Pick up groceries", "장보기"), 0L),
-        ).take(if (width == 2) 1 else 2),
+        ),
     )
     TodayKind.SPENDING -> TodayTile.Spending(kind.displayName(), total = 28450L, currency = "USD", diff = -1820L)
 }
