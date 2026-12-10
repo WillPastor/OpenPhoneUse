@@ -75,9 +75,8 @@ class OpenAiResponsesClient(
                 }
                 return turn
             } catch (e: ModelException) {
-                // Some backends or models reject text.verbosity or encrypted reasoning: drop that one, for the rest
-                // of the session, and try again.
                 if (e.status != 400) throw e
+                // A backend can accept encrypted reasoning and reject search sources, or vice versa.
                 val include = rejectedInclude(e, carry, searchSources)
                 if (include != null) {
                     if (include == SEARCH_SOURCES) searchSources = false else carry = false

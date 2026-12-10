@@ -469,6 +469,15 @@ class OpenAiResponsesClientTest {
         assertNull(includes(server.takeRequest()))
     }
 
+    @Test fun anErrorNamingBothRequestedIncludesRetriesWithOnlySearchSources() = runBlocking {
+        val error = """{"error":{"message":"Invalid include: 'reasoning.encrypted_content'. Supported values include 'web_search_call.action.sources'."}}"""
+        server.enqueue(MockResponse().setResponseCode(400).setBody(error))
+        server.enqueue(ok())
+        client(webSearch = true).next("i", emptyList(), emptyList())
+        assertEquals(listOf("reasoning.encrypted_content", "web_search_call.action.sources"), includes(server.takeRequest()))
+        assertEquals(listOf("web_search_call.action.sources"), includes(server.takeRequest()))
+    }
+
     @Test fun whenBothIncludeValuesHadToGoOnlyTheLastIsRemembered() = runBlocking {
         val error = """{"error":{"message":"bad include","param":"include"}}"""
         server.enqueue(MockResponse().setResponseCode(400).setBody(error))
@@ -486,17 +495,29 @@ class OpenAiResponsesClientTest {
         assertEquals(listOf("reasoning.encrypted_content"), includes(server.takeRequest()))
     }
 
-    @Test fun thePlanRoutesUnsupportedIncludeLeavesTheFieldOut() = runBlocking {
+    @Test fun thePlanRoutesUnsupportedIncludeOmitsTheFieldAndReasoningInputOnLaterRequests() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(400)
             .setBody("""{"error":{"code":"subscription_sharing_unsupported_capability","param":"include","message":"x"}}"""))
         server.enqueue(ok())
         server.enqueue(ok())
         val a = auth("/inc4/")
         val options = ModelOptions("m-inc4", false, "low", webSearch = true)
-        optionsClient(options, a).next("i", emptyList(), emptyList())
-        optionsClient(options, a).next("i", emptyList(), emptyList())
-        assertEquals(2, includes(server.takeRequest())?.size)
-        repeat(2) { assertNull(includes(server.takeRequest())) }
+        val reasoning = InputItem.Reasoning(buildJsonObject {
+            put("type", "reasoning")
+            put("encrypted_content", "enc-abc")
+        })
+        val input = listOf(InputItem.UserText("go"), reasoning)
+        optionsClient(options, a).next("i", input, emptyList())
+        optionsClient(options, a).next("i", input, emptyList())
+        val first = bodyOf(server.takeRequest())
+        assertEquals(2, first["include"]!!.jsonArray.size)
+        val firstInput = first["input"]!!.jsonArray
+        assertEquals(reasoning.raw, firstInput[1])
+        repeat(2) {
+            val body = bodyOf(server.takeRequest())
+            assertNull(body["include"])
+            assertEquals(listOf(firstInput[0]), body["input"]!!.jsonArray)
+        }
     }
 
     @Test fun anEmptyFinalOutputTakesSearchesAndTheirResultUrlsFromTheStreamedItems() = runBlocking {

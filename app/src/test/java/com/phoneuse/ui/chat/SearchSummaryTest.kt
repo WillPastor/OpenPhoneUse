@@ -60,6 +60,34 @@ class SearchSummaryTest {
         assertEquals(2, summary.sourceCount)
     }
 
+    @Test fun repeatedQueriesShareOneHeadingAndKeepPagesFromBothSearches() {
+        val geyser = SourceLink("Old Faithful", "https://www.nps.gov/places/old-faithful-geyser.htm")
+        val mission = SourceLink("Perseverance", "https://science.nasa.gov/mission/mars-2020-perseverance/")
+        val referral = mission.copy(url = mission.url + "?ICID=ref_fark")
+        val oldFaithful = listOf("Yellowstone Old Faithful average interval between eruptions minutes")
+        val perseverance = listOf("Perseverance rover Mars landing date Jezero Crater")
+        val interval = listOf("Old Faithful average interval between eruptions Yellowstone")
+        val summary = reopened(ReplyExtras(
+            webSearches = 4, sources = listOf(geyser, referral, mission),
+            searchDetails = listOf(
+                SearchDetail(oldFaithful, listOf(geyser)),
+                SearchDetail(perseverance, listOf(mission)),
+                SearchDetail(interval, listOf(geyser)),
+                SearchDetail(perseverance, listOf(mission.copy(url = mission.url + "?utm_source=openai"), referral)),
+            ),
+        ))
+        assertEquals(
+            listOf(
+                SearchGroup(oldFaithful, listOf(geyser)),
+                SearchGroup(perseverance, listOf(mission, referral)),
+                SearchGroup(interval, listOf(geyser)),
+            ),
+            summary.groups,
+        )
+        assertEquals(4, summary.count)
+        assertEquals(3, summary.sourceCount)
+    }
+
     @Test fun aSearchWithNoQueryTextLeavesItsPagesUnderSourcesCited() {
         val summary = searchSummary(ReplyExtras(
             webSearches = 1, sources = listOf(forecast), searchDetails = listOf(SearchDetail(emptyList(), listOf(forecast))),

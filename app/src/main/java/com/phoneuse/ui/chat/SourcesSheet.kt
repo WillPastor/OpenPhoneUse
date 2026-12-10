@@ -46,7 +46,7 @@ import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** One search's queries and the cited pages the provider listed among that search's results. */
+/** A query heading and the cited pages found by searches with those queries in that order. */
 internal data class SearchGroup(val queries: List<String>, val pages: List<SourceLink>)
 
 /**
@@ -87,23 +87,23 @@ internal fun searchSummary(extras: ReplyExtras): SearchSummary {
     val pages = extras.sources.map { Citation(it.title, it.url) }.indexByUrl().mapValues { (_, page) -> SourceLink(page.title, page.url) }
     val groupedUrls = mutableSetOf<String>()
     val shownQueries = mutableSetOf<String>()
-    val groups = mutableListOf<SearchGroup>()
+    val urlsByQueries = linkedMapOf<List<String>, MutableSet<String>>()
     val searchesWithoutPages = mutableListOf<List<String>>()
     for (search in extras.searchDetails) {
         val queries = search.queries.map(String::trim).filter(String::isNotEmpty).distinct()
-        val found = search.sources.map { it.url.citationUrlKey() }.filter(pages::containsKey).distinct()
+        val found = search.sources.map { it.url.citationUrlKey() }.filter(pages::containsKey)
         if (queries.isEmpty() || found.isEmpty()) {
             searchesWithoutPages += queries
             continue
         }
         groupedUrls += found
         shownQueries += queries
-        groups += SearchGroup(queries, found.map(pages::getValue))
+        urlsByQueries.getOrPut(queries) { linkedSetOf() }.addAll(found)
     }
     return SearchSummary(
         count = maxOf(extras.webSearches, extras.searchDetails.size),
         sourceCount = pages.size,
-        groups = groups,
+        groups = urlsByQueries.map { (queries, urls) -> SearchGroup(queries, urls.map(pages::getValue)) },
         cited = pages.filterKeys { it !in groupedUrls }.values.toList(),
         otherQueries = searchesWithoutPages.flatten().distinct().filterNot { it in shownQueries },
     )
@@ -186,7 +186,7 @@ private fun SectionHeading(text: String) {
     Text(text, Modifier.semantics { heading() }.padding(start = 4.dp, top = 14.dp, bottom = 4.dp), fontSize = 12.5.sp, color = pu.textSub)
 }
 
-/** A search's queries above the pages it found, read as one heading. */
+/** The queries above a group of cited pages, read as one heading. */
 @Composable
 private fun QueryHeading(queries: List<String>) {
     Row(

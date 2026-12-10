@@ -65,7 +65,7 @@ sealed interface AgentEvent {
     /** A result card from show_card; it belongs to this run's reply. */
     data class Card(val card: CardSpec) : AgentEvent
 
-    /** A streamed hosted search, identified by the provider's call ID when available. */
+    /** A streamed hosted web tool call (search, open page, or find in page), with its provider ID when available. */
     data class Searching(val call: WebSearchCall) : AgentEvent
 
     /** The accepted turn's answer citations and completed search records. */
