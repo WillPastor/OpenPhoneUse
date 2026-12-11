@@ -2,6 +2,31 @@ package com.phoneuse.today
 
 import kotlin.math.abs
 
+/** Move to the first reachable stop in a cardinal direction, skipping blocked cells on a packed board. */
+internal fun TodayLayout.previewMove(slot: TodaySlot, rowStep: Int, colStep: Int): TodayLayout? {
+    require(abs(rowStep) + abs(colStep) == 1)
+    if (colStep != 0) {
+        // Like a horizontal drag, swap a pair filling the row as a single step.
+        val partner = rowPartner(slot)
+        if (partner != null && (partner.col - slot.col) * colStep > 0) {
+            return previewPlacement(slot, slot.copy(col = partner.col))
+        }
+    }
+    var candidate = slot
+    while (true) {
+        candidate = candidate.copy(row = candidate.row + rowStep, col = candidate.col + colStep)
+        if (!candidate.fitsGrid()) return null
+        previewPlacement(slot, candidate)?.let { return it }
+    }
+}
+
+internal fun TodayLayout.rowPartner(slot: TodaySlot): TodaySlot? {
+    if (slot.width * 2 != TodayLayout.COLUMNS) return null
+    return slots.firstOrNull {
+        it.kind != slot.kind && it.row == slot.row && it.width == slot.width && it.height == slot.height
+    }
+}
+
 /** Pin the dragged tile to its proposed rectangle and find room for the other tiles at their current sizes. */
 internal fun TodayLayout.previewPlacement(original: TodaySlot, destination: TodaySlot): TodayLayout? {
     if (original !in slots || original.kind != destination.kind || !destination.fitsGrid()) return null

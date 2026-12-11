@@ -78,7 +78,9 @@ import com.phoneuse.today.TodayLayout
 import com.phoneuse.today.TodaySlot
 import com.phoneuse.today.TodayTile
 import com.phoneuse.today.kind
+import com.phoneuse.today.previewMove
 import com.phoneuse.today.previewPlacement
+import com.phoneuse.today.rowPartner
 import com.phoneuse.ui.theme.pu
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -149,13 +151,6 @@ private class WidgetGrid(val column: Float, val row: Float, val gap: Float, val 
             if (left) start.right else (start.right + dx).coerceIn((start.left + minWidth).coerceAtMost(boardRight), boardRight),
             if (corner.top) start.bottom else (start.bottom + dy).coerceIn((start.top + minHeight).coerceAtMost(boardBottom), boardBottom),
         )
-    }
-}
-
-private fun TodayLayout.rowPartner(slot: TodaySlot): TodaySlot? {
-    if (slot.width * 2 != TodayLayout.COLUMNS) return null
-    return slots.firstOrNull {
-        it.kind != slot.kind && it.row == slot.row && it.width == slot.width && it.height == slot.height
     }
 }
 
@@ -359,46 +354,43 @@ private fun WidgetSurface(
     val selection = todaySelectionColor
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     val commit by rememberUpdatedState(onPlace)
-    fun horizontalStep(step: Int): TodaySlot {
-        val partner = layout.rowPartner(slot)
-        val col = if (partner != null && (partner.col - slot.col) * step > 0) partner.col else slot.col + step
-        return slot.copy(col = col)
-    }
-    fun place(candidate: TodaySlot): Boolean {
-        val after = layout.previewPlacement(slot, candidate) ?: return false
-        if (after == layout) return false
-        commit(layout, after)
-        return true
-    }
     val accessible = if (!editing) Modifier.semantics(mergeDescendants = tile == null) {
         onLongClick(tr("Edit widget", "위젯 편집")) { onEdit(); true }
     } else {
-        val options = remember(layout, slot, direction, Lang.korean) {
+        val moves = remember(layout, slot, direction) {
+            mapOf(
+                Key.DirectionUp to layout.previewMove(slot, rowStep = -1, colStep = 0),
+                Key.DirectionDown to layout.previewMove(slot, rowStep = 1, colStep = 0),
+                Key.DirectionLeft to layout.previewMove(slot, rowStep = 0, colStep = -direction),
+                Key.DirectionRight to layout.previewMove(slot, rowStep = 0, colStep = direction),
+            )
+        }
+        val options = remember(layout, slot, moves, Lang.korean) {
             buildList {
-                fun action(label: String, vararg candidates: TodaySlot) {
+                fun action(label: String, after: TodayLayout?) {
+                    if (after != null) add(CustomAccessibilityAction(label) { commit(layout, after); true })
+                }
+                fun resize(label: String, vararg candidates: TodaySlot) {
                     val after = candidates.firstNotNullOfOrNull { candidate ->
                         if (candidate == slot) null else layout.previewPlacement(slot, candidate)
-                    } ?: return
-                    add(CustomAccessibilityAction(label) { commit(layout, after); true })
+                    }
+                    action(label, after)
                 }
-                action(tr("Move up", "위로 이동"), slot.copy(row = slot.row - 1))
-                action(tr("Move down", "아래로 이동"), slot.copy(row = slot.row + 1))
-                action(tr("Move left", "왼쪽으로 이동"), horizontalStep(-direction))
-                action(tr("Move right", "오른쪽으로 이동"), horizontalStep(direction))
-                action(tr("Wider", "너비 늘리기"), slot.resized(TodayCorner.BOTTOM_RIGHT, 1, 0), slot.resized(TodayCorner.BOTTOM_LEFT, -1, 0))
-                action(tr("Narrower", "너비 줄이기"), slot.resized(TodayCorner.BOTTOM_RIGHT, -1, 0))
-                action(tr("Taller", "높이 늘리기"), slot.resized(TodayCorner.BOTTOM_RIGHT, 0, 1), slot.resized(TodayCorner.TOP_RIGHT, 0, -1))
-                action(tr("Shorter", "높이 줄이기"), slot.resized(TodayCorner.BOTTOM_RIGHT, 0, -1))
+                action(tr("Move up", "위로 이동"), moves[Key.DirectionUp])
+                action(tr("Move down", "아래로 이동"), moves[Key.DirectionDown])
+                action(tr("Move left", "왼쪽으로 이동"), moves[Key.DirectionLeft])
+                action(tr("Move right", "오른쪽으로 이동"), moves[Key.DirectionRight])
+                resize(tr("Wider", "너비 늘리기"), slot.resized(TodayCorner.BOTTOM_RIGHT, 1, 0), slot.resized(TodayCorner.BOTTOM_LEFT, -1, 0))
+                resize(tr("Narrower", "너비 줄이기"), slot.resized(TodayCorner.BOTTOM_RIGHT, -1, 0))
+                resize(tr("Taller", "높이 늘리기"), slot.resized(TodayCorner.BOTTOM_RIGHT, 0, 1), slot.resized(TodayCorner.TOP_RIGHT, 0, -1))
+                resize(tr("Shorter", "높이 줄이기"), slot.resized(TodayCorner.BOTTOM_RIGHT, 0, -1))
             }
         }
         Modifier.onPreviewKeyEvent {
-            if (!isSelected || !it.isAltPressed || it.type != KeyEventType.KeyDown) false else when (it.key) {
-                Key.DirectionUp -> place(slot.copy(row = slot.row - 1))
-                Key.DirectionDown -> place(slot.copy(row = slot.row + 1))
-                Key.DirectionLeft -> place(horizontalStep(-direction))
-                Key.DirectionRight -> place(horizontalStep(direction))
-                else -> false
-            }
+            if (!isSelected || !it.isAltPressed || it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val after = moves[it.key] ?: return@onPreviewKeyEvent false
+            commit(layout, after)
+            true
         }.clickable(role = Role.Button, onClickLabel = tr("Select widget", "위젯 선택"), onClick = onSelect)
             .semantics {
                 contentDescription = if (tile == null) "$describe, $noData" else describe

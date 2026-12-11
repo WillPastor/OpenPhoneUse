@@ -16,10 +16,12 @@ class TodayReorderTest {
     private val untouched = TodaySlot(SPENDING, 5, 1, 3)
     private val row = TodayLayout(listOf(left, right, untouched))
 
-    @Test fun draggingEitherWayAcrossAFullRowSwapsThePairAndPreservesGaps() {
+    @Test fun movingEitherWayAcrossAFullRowSwapsThePairAndPreservesGaps() {
         val swapped = TodayLayout(listOf(right.copy(col = 0), left.copy(col = 2), untouched))
         assertEquals(swapped, row.previewPlacement(left, left.copy(col = 2)))
         assertEquals(swapped, row.previewPlacement(right, right.copy(col = 0)))
+        assertEquals(swapped, row.previewMove(left, rowStep = 0, colStep = 1))
+        assertEquals(swapped, row.previewMove(right, rowStep = 0, colStep = -1))
         assertEquals(row, swapped.previewPlacement(left.copy(col = 2), left))
         assertEquals(swapped, TodayLayout.decode(swapped.encode()))
     }
@@ -29,6 +31,23 @@ class TodayReorderTest {
         val saved = TodayLayout(listOf(wide, left, right, untouched))
         val expected = TodayLayout(listOf(left.copy(row = 0), right.copy(row = 0), wide.copy(row = 2), untouched))
         assertEquals(expected, saved.previewPlacement(wide, wide.copy(row = 2)))
+    }
+
+    @Test fun movingDownOrUpSwapsTwoFullWidthTilesThatFillTheBoard() {
+        val upper = TodaySlot(ALARM, 0, 0, TodayLayout.COLUMNS, 3)
+        val lower = TodaySlot(EVENTS, upper.height, 0, TodayLayout.COLUMNS, TodayLayout.MAX_ROWS - upper.height)
+        val full = TodayLayout(listOf(upper, lower))
+        val swapped = TodayLayout(listOf(lower.copy(row = 0), upper.copy(row = lower.height)))
+
+        assertEquals(swapped, full.previewMove(upper, rowStep = 1, colStep = 0))
+        assertEquals(swapped, full.previewMove(lower, rowStep = -1, colStep = 0))
+        assertNull(full.previewMove(upper, rowStep = -1, colStep = 0))
+        assertNull(full.previewMove(lower, rowStep = 1, colStep = 0))
+    }
+
+    @Test fun movingDownStopsAtTheFirstAvailableRow() {
+        val expected = TodayLayout(listOf(right, left.copy(row = 3), untouched))
+        assertEquals(expected, row.previewMove(left, rowStep = 1, colStep = 0))
     }
 
     @Test fun partialOverlapUsesNearbySpaceAndLeavesUnrelatedTilesAlone() {
