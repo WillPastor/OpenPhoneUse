@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -112,14 +111,18 @@ private fun NotificationTile(t: TodayTile.Notifications, onClick: (() -> Unit)?,
     }
 }
 
+// A half-width tile is also the wide home's default. Keep both events independently tappable there.
+internal fun TodayTile.Events.featuredEvent(width: Int, height: Int) =
+    if (width == 2 && height == 1) items.singleOrNull() else null
+
 @Composable
 private fun EventsTile(
     t: TodayTile.Events, width: Int, height: Int, onEvent: ((TodayTile.Events.Item) -> Unit)?, modifier: Modifier,
 ) {
     val c = pu
-    val next = t.items.firstOrNull()
+    val next = t.featuredEvent(width, height)
     val openLabel = tr("View event", "일정 보기")
-    if (width == 2 && height == 1 && next != null) {
+    if (next != null) {
         Tile(modifier, onEvent?.let { open -> { open(next) } }, openLabel) {
             TileLabel(tr("Next event", "다음 일정"))
             BigNumber(next.time)
@@ -134,9 +137,10 @@ private fun EventsTile(
                     Modifier.fillMaxWidth()
                         .then(if (onEvent == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = openLabel) { onEvent(item) })
                         .padding(vertical = if (height > 1) 12.dp else 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(item.time, Modifier.width(52.dp), style = MonoStyle, fontSize = 14.sp, lineHeight = 18.sp, color = c.textSub)
+                    Text(item.time, style = MonoStyle, fontSize = 14.sp, lineHeight = 18.sp, color = c.textSub, maxLines = 1)
                     Text(item.title, fontSize = 14.sp, lineHeight = 18.sp, color = c.text,
                         maxLines = if (height > 1) 3 else 1, overflow = TextOverflow.Ellipsis)
                 }

@@ -573,11 +573,19 @@ private fun AppRoot(
     }
     // The picker and import scope survive even when a fold layout temporarily has no chat pane.
     val attach = rememberAttachActions(vm, chatPaneState)
+    // New chat can start on Today itself, where the conversation id is already null.
+    var homeSession by rememberSaveable { mutableIntStateOf(0) }
+    fun newChat() {
+        homeSession++
+        vm.newChat()
+    }
     val chatPane = remember(vm, attach) {
         movableContentOf { showMenu: Boolean, modifier: Modifier, layout: ChatPaneLayout, composer: Pair<Long?, ConversationDraft> ->
             val (owner, ownerDraft) = composer
             ChatScreen(
                 vm = vm,
+                homeSession = homeSession,
+                onNewChat = ::newChat,
                 todayLayout = todayLayout,
                 todayLayoutReady = todayLayoutReady,
                 onChangeTodayLayout = { initial, change ->
@@ -660,7 +668,7 @@ private fun AppRoot(
             current = current,
             accountLine = account.summary,
             onNewChat = {
-                vm.newChat()
+                newChat()
                 scope.launch { drawerState.close() }
             },
             onSelect = {

@@ -85,13 +85,25 @@ import com.phoneuse.ui.theme.pu
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Opening the editor can clamp the scroll position by several rows under a stationary finger.
+ * Wait for real finger movement in the window before tracking the board, including edge scrolling. */
+internal class TodayDragGesture(private val down: Offset, private val downInWindow: Offset, private val touchSlop: Float) {
+    private var started = false
+
+    fun delta(position: Offset, inWindow: Offset): Offset? {
+        if (!started && (inWindow - downInWindow).getDistance() <= touchSlop) return null
+        started = true
+        return position - down
+    }
+}
+
 private data class TileDrag(
     val before: TodayLayout,
     val origin: TodaySlot,
     val corner: TodayCorner?,
     val down: Offset,
     val fingerInWindow: Offset,
-    val delta: Offset = Offset.Zero,
+    val delta: Offset,
 )
 
 private class WidgetGrid(val column: Float, val row: Float, val gap: Float, val rtl: Boolean) {
@@ -238,11 +250,18 @@ internal fun TodayWidgetBoard(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val coords = coordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                        val slot = currentLayout.slots.firstOrNull { currentGrid.bounds(it).contains(down.position) }
+                        val before = currentLayout
+                        val slot = before.slots.firstOrNull { currentGrid.bounds(it).contains(down.position) }
                             ?: return@awaitEachGesture
                         val alreadySelected = currentEditing && currentSelected == slot.kind
                         val corner = if (alreadySelected) currentGrid.cornerAt(slot, down.position, 26.dp.toPx()) else null
-                        var start = down.position
+                        val gesture = TodayDragGesture(down.position, coords.localToWindow(down.position), viewConfiguration.touchSlop)
+                        fun dragAt(position: Offset): TileDrag? {
+                            val inWindow = coords.localToWindow(position)
+                            val delta = gesture.delta(position, inWindow) ?: return null
+                            return TileDrag(before, slot, corner, down.position, inWindow, delta)
+                        }
+                        var start: TileDrag? = null
                         if (corner == null) {
                             // A quick tap or swipe on an unselected tile still belongs to its
                             // contents or the parent scroll container. Claim the stream on hold.
@@ -250,12 +269,10 @@ internal fun TodayWidgetBoard(
                                 do {
                                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull()
                                         ?: return@withTimeoutOrNull false
-                                    if (!change.pressed || change.isConsumed) return@withTimeoutOrNull false
-                                    start = change.position
-                                    if ((start - down.position).getDistance() > viewConfiguration.touchSlop && alreadySelected) {
-                                        change.consume()
-                                    }
-                                } while ((start - down.position).getDistance() <= viewConfiguration.touchSlop)
+                                    if (!change.pressed || change.isConsumed || !coords.isAttached) return@withTimeoutOrNull false
+                                    start = dragAt(change.position)
+                                    if (start != null && alreadySelected) change.consume()
+                                } while (start == null)
                                 alreadySelected
                             }
                             if (moved == false) return@awaitEachGesture
@@ -264,18 +281,15 @@ internal fun TodayWidgetBoard(
                             down.consume()
                         }
                         if (currentEditing) select(slot.kind) else edit(slot.kind)
-                        drag = TileDrag(currentLayout, slot, corner, down.position, coords.localToWindow(start), start - down.position)
+                        drag = start
                         try {
                             while (true) {
                                 val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
                                 if (change.id != down.id || change.isConsumed || !coords.isAttached) break
-                                val live = drag ?: break
-                                val updated = live.copy(
-                                    fingerInWindow = coords.localToWindow(change.position),
-                                    delta = change.position - live.down,
-                                )
+                                val updated = dragAt(change.position)
                                 change.consume()
                                 if (!change.pressed) {
+                                    if (updated == null) break
                                     val landed = currentGrid.landing(updated)
                                     if (landed != slot) updated.before.previewPlacement(slot, landed)?.let { commit(updated.before, it) }
                                     break
