@@ -90,6 +90,34 @@ class HintedTextTest {
         }
     }
 
+    @Test fun expandedEditorMayFormatTheRetry() = runTest {
+        val writes = mutableListOf<Int>()
+        assertEquals(true, setHintedText(
+            1, "01012345678", writes::add,
+            read = { if (it == 2 && it in writes) "010-1234-5678" else "" },
+            open = { true }, focused = { 2 },
+        ))
+        assertEquals(listOf(1, 2), writes)
+    }
+
+    @Test fun expandedEditorRejectsChangedValuesAfterRetry() = runTest {
+        for ((text, retained) in listOf(
+            "01012345678" to "999",
+            "01012345678" to "010-1234-567",
+            "01012345678" to "010-1234-5679",
+            "+01012345678" to "010-1234-5678",
+            "draft1" to "draft-1",
+        )) {
+            val writes = mutableListOf<Int>()
+            assertEquals(retained, false, setHintedText(
+                1, text, writes::add,
+                read = { if (it == 2 && it in writes) retained else "" },
+                open = { true }, focused = { 2 },
+            ))
+            assertEquals(listOf(1, 2), writes)
+        }
+    }
+
     @Test fun failedVerificationDoesNotRepeatTheWrite() = runTest {
         val writes = mutableListOf<Int>()
         assertEquals(false, setHintedText(1, "draft", writes::add, { "" }, { true }, { 2 }))

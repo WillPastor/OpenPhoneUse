@@ -889,7 +889,10 @@ internal suspend fun <T : Any> setHintedText(
         if (draft.isNotEmpty()) return draft == text
         if (!write(editor)) return false
         delay(200)
-        return read(editor) == text
+        val retained = read(editor) ?: return false
+        if (retained.isEmpty()) return false
+        return retained == text ||
+            (retained.matches(Regex("""\+?[0-9]+(-[0-9]+)+""")) && retained.replace("-", "") == text)
     }
     // The placeholder may keep echoing a draft that never reached an editor.
     return false
