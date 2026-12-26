@@ -6,6 +6,7 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ### Fixed
 
+- While reading a settings page for a task, the quick helper could tap a switch and change it without telling you. It can no longer touch switches, or options and checkboxes in the phone's Settings. When your task calls for such a change, the main model makes it. (#118)
 - If a form replaced a field just before typing, OpenPhoneUse could overwrite the new field. It now rechecks the field and its contents before writing.
 - The Dev build now excludes its own windows from screen reads so the agent cannot mistake old chat messages for live prompts.
 - A reminder set for a time like 02:30 on the day the clocks go forward could come an hour late the next morning. It now comes at the time you asked for. (#93)

@@ -19,7 +19,8 @@ import kotlinx.serialization.json.putJsonObject
  * The fast helper behind the main model's `delegate` tool: a lighter model (Luna) does one mechanical, bounded
  * piece of phone work — scrolling a list and collecting its items, paging through results, repeating taps — and
  * reports back. The main model keeps every judgement: it plans, reads the report and answers. The helper
- * acts through the same [ToolExecutor], so every risk check, confirmation and taint rule applies unchanged.
+ * acts through the same [ToolExecutor], so every risk check, confirmation and taint rule applies unchanged. The
+ * executor also refuses its touches on switches: changing one is left to the main model.
  * It keeps its own reasoning and a journal of screens between steps and judges its own progress; a model error or a
  * declined confirmation ends it early, and its step limit is the only fixed stop. Either way the main model gets the screen.
  */

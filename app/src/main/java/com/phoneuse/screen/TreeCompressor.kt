@@ -56,10 +56,34 @@ class CompressedScreen(
         null
     }
 
+    /**
+     * Whether touching element [index] can change a setting at once: it is a switch, or the row around one, which
+     * takes the touch and flips it.
+     */
+    fun changesSetting(index: Int): Boolean {
+        val node = elements[index] ?: return false
+        // An element that takes no click passes it to the nearest one around it that does.
+        val touched = if (node.clickable) node else elements.values.filter {
+            it.clickable && it.windowId == node.windowId && it.path.size < node.path.size && node.path.take(it.path.size) == it.path
+        }.maxByOrNull { it.path.size } ?: return isSetting(node)
+        // The tree below it, not the listed elements: a switch just past the edge of the screen still flips.
+        fun holds(n: UiNode): Boolean = isSetting(n) || n.children.any(::holds)
+        return holds(touched)
+    }
+
+    /** In the phone's Settings app an option or checkbox applies at once, like a switch; elsewhere it is often only a selection. */
+    private fun isSetting(n: UiNode) = n.checkable && (n.className in SWITCHES || packageName == SETTINGS_APP)
+
     /** Where to touch element [index]: the centre of its bounds clipped to the display. */
     fun tapPoint(index: Int): Pair<Int, Int> {
         val b = touchable(index)
         return b.centerX to b.centerY
+    }
+
+    private companion object {
+        /** Compose draws its own switches and reports them as a checkable plain View. */
+        val SWITCHES = setOf("android.widget.Switch", "android.view.View")
+        const val SETTINGS_APP = "com.android.settings"
     }
 }
 

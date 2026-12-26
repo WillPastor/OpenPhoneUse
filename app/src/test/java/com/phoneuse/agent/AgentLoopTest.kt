@@ -1138,6 +1138,21 @@ class AgentLoopTest {
         assertTrue(withHelper.toolNames[0].contains("delegate"))
     }
 
+    @Test fun aHelperThatTapsASwitchIsToldToReportItAndTheMainModelMayFlipIt() = runTest {
+        val wifi = button("Wi-Fi", 100).copy(className = "android.widget.Switch", checkable = true, checked = true)
+        val main = FakeModelClient(listOf(delegate("Read the switch states"), tap(), finish()))
+        val helper = FakeModelClient(listOf(tap(), turn(call("report", """{"result":"Wi-Fi: on","ok":true}"""))))
+        val r = rig(main, dev = FakeDeviceController(listOf(snap.copy(roots = listOf(wifi)))), helper = helper)
+        val events = r.loop.run(emptyList(), "t", observeFirst = true).toList()
+
+        val refusal = helper.inputs[1].filterIsInstance<InputItem.FunctionOutput>().single().output
+        assertTrue(refusal, refusal.startsWith("ERROR: touching that can change a setting") && "checked or unchecked" in refusal)
+        assertTrue(events.filterIsInstance<AgentEvent.StepDetail>().any { it.direct == ActionFact.SettingKept.detail() })
+        val back = main.inputs[1].last() as InputItem.FunctionOutput
+        assertTrue(back.output, back.output.startsWith("DELEGATE DONE (helper steps: 2, scrolls: 0)\nWi-Fi: on"))
+        assertEquals("only the main model's own tap", 1, r.dev.calls.count { it.startsWith("tap(") })
+    }
+
     @Test fun aPlainTextHelperReplyShowsAHandoffEvenWhenTheControlWasNotFound() = runTest {
         val reply = "I couldn't find the Search control."
         val main = FakeModelClient(listOf(delegate("Find the Search control"), finish()))

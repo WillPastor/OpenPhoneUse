@@ -36,6 +36,10 @@ sealed class ActionFact(
         override fun detail() = tr("You declined the confirmation.", "확인 요청을 거절했어요.")
     }
 
+    object SettingKept : ActionFact() {
+        override fun detail() = tr("The helper left this setting as it was.", "도우미가 이 설정을 그대로 뒀어요.")
+    }
+
     object Permission : ActionFact() {
         override fun detail() = tr("OpenPhoneUse needed permission to continue.", "계속하려면 권한이 필요했어요.")
     }

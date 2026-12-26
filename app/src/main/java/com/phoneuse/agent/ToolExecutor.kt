@@ -28,6 +28,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.math.abs
 import kotlin.math.hypot
 
 data class ToolResult(
@@ -727,6 +728,7 @@ class ToolExecutor(
                 if (targetCheck != null && (initial.index == null || targetCheck(before) != initial.index)) throw StaleTarget(before)
                 val atPoint = args.int("index") == null
                 if (atPoint) checkPoint(initial.x, initial.y, need(aimed), before, harmless = RiskDeclaration.parse(args).category == null)
+                keepSettings(initial, before)
                 val gate = allowed(tool, initial.index, before, args)
                 if (gate == Gate.DENIED) return null
                 // A confirmation already re-read the screen. A change while the card was up precedes the tap.
@@ -829,7 +831,11 @@ class ToolExecutor(
                 val harmless = RiskDeclaration.parse(args).category == null
                 if (asTap || !harmless) checkPoint(x1, y1, need(aimed), now, harmless)
                 else if (!sameView(need(aimed), now)) throw StaleTarget(now)
-                val gate = allowed(tool, pointTarget(x1, y1, now).index, now, args)
+                val start = pointTarget(x1, y1, now)
+                // A sideways one drags the switch it starts on.
+                val drags = abs(x2 - x1) > abs(y2 - y1) && now.elements[start.index]?.checkable == true
+                if (asTap || drags) keepSettings(start, now)
+                val gate = allowed(tool, start.index, now, args)
                 if (gate == Gate.DENIED) return null
                 if (gate != Gate.PASSED && !sameContact(x1, y1, now, checkNotNull(lastRead).screen)) throw StaleTarget(checkNotNull(lastRead).screen)
                 // Even after a confirmation, validate the exact frame used to choose a sequence.
@@ -1130,6 +1136,17 @@ class ToolExecutor(
 
     /** The smallest element containing (x, y), if any. */
     private fun pointTarget(x: Int, y: Int, screen: CompressedScreen): Target = Target(x, y, screen.elementAt(x, y))
+
+    /**
+     * The helper reads, collects and repeats taps; changing a setting is the main model's to do. The helper's prompt
+     * says so, but a light model still taps a switch to look into it, and the touch has flipped it by then.
+     */
+    private fun keepSettings(target: Target, screen: CompressedScreen) {
+        if (!helperCall) return
+        // An element that cannot be clicked as itself is touched at its middle, whatever is there.
+        val touched = listOfNotNull(target.index, screen.elementAt(target.x, target.y))
+        if (touched.any(screen::changesSetting)) throw StepFail(SETTING, ActionFact.SettingKept)
+    }
 
     /** The same app on a display of the same shape: less than that, and the model's coordinates mean nothing here. */
     private fun sameView(seen: CompressedScreen, now: CompressedScreen): Boolean =
@@ -1892,6 +1909,8 @@ class ToolExecutor(
 
         /** Swipes shorter than this land as taps, and the risk gate judges them as taps. */
         private const val TAP_SLOP_PX = 24.0
+        private const val SETTING = "touching that can change a setting, and the helper leaves settings as they are. " +
+            "Nothing was done. The screen already shows its state (checked or unchecked); if the task needs it changed, say so in your report."
         private const val INTERRUPTED = "the user used voice input, so the screen may have changed and element numbers are stale."
         private val DIRECTIONS = setOf("up", "down", "left", "right")
         private val KEYS = mapOf(

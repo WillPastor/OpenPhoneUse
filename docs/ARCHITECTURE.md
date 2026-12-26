@@ -222,6 +222,9 @@ attempt. `screenshot` remains a tool for a fresh look.
   small loop. A provider without a light model (Grok, Gemini) has no helper.
 - The helper may use only in-app screen tools: no `open_app`, no data tools, no `finish`.
 - Its calls go through the same `ToolExecutor`, so every risk check, confirmation and taint rule still applies.
+- It cannot flip a switch. The executor refuses its touches on switches in any app, and on every option and checkbox in
+  the phone's Settings app, where they apply at once. The main model can still change them when the task calls for it.
+  Sliders are not covered, nor are plain buttons that change something: there only the helper's prompt holds it back.
 - It stops in any of these cases:
   - it calls `report`;
   - three steps in a row fail;
