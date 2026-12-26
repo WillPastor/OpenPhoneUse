@@ -606,7 +606,10 @@ class ToolExecutor(
                                 settled = settled(result, name, baseline)
                             }
                         }
-                        if (unchanged(settled, baseline)) settled = settled.copy(output = NO_CHANGE_HEAD.replace("%s", result) + settled.output.removePrefix(result))
+                        if (unchanged(settled, baseline)) {
+                            if (name == "scroll" && args.str("direction") == "up") settled = atTop(settled)
+                            settled = settled.copy(output = NO_CHANGE_HEAD.replace("%s", result) + settled.output.removePrefix(result))
+                        }
                     }
                     trail?.let { history ->
                         val observed = settled.screen?.takeIf { canDescribeScreen(settled) && planScreen(it, planSession()) }
@@ -638,6 +641,20 @@ class ToolExecutor(
      */
     private var actedOn: CompressedScreen? = null
     private var tappedIndex: Int? = null
+
+    /** The list the last scroll named, or null when it named none. */
+    private var scrolled: UiNode? = null
+    private val listTops = ListTops()
+
+    /** [result] of a scroll up that moved nothing, no longer saying that there is more above. */
+    private fun atTop(result: ToolResult): ToolResult {
+        val before = result.screen ?: return result
+        val space = before.space ?: return result
+        if (!result.output.endsWith(before.shownText)) return result
+        listTops.reached(before, scrolled)
+        val now = before.shownIn(space, listTops.of(before))
+        return result.copy(output = result.output.removeSuffix(before.shownText) + now.shownText, screen = now)
+    }
 
     // Keep the identifying data in this run only. The key carried by the UI event has no screen content.
     private data class TapTarget(val tool: String, val identity: Identity, val window: Int, val path: List<Int>, val viewId: String?, val session: Int?)
@@ -813,6 +830,7 @@ class ToolExecutor(
                 }
                 if (targetCheck != null && (node == null || now.elements[targetCheck(now)] !== node)) throw StaleTarget(now)
                 checkInstruction()
+                scrolled = node
                 if (!device.scroll(node, direction)) throw StepFail("$tool failed")
             }
             "swipe" -> {
@@ -1730,7 +1748,7 @@ class ToolExecutor(
     /** [screen] as the model gets it: its text in the space of exactly [image], which later coordinates are read in. */
     private fun shown(prefix: String, screen: CompressedScreen, image: Screenshot?): ToolResult {
         val size = image?.size ?: vision.limits.fit(screen.displayWidth, screen.displayHeight)
-        val shown = screen.shownIn(CoordinateSpace(vision.format, size, ImageSize(screen.displayWidth, screen.displayHeight)))
+        val shown = screen.shownIn(CoordinateSpace(vision.format, size, ImageSize(screen.displayWidth, screen.displayHeight)), listTops.of(screen))
         return ToolResult(prefix + shown.shownText, shown, image?.jpeg, null, fact = ActionFact.Read)
     }
 

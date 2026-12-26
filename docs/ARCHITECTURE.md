@@ -73,7 +73,8 @@ app: com.coupang.mobile | screen 576x1280 px (x 0-575, y 0-1279) | list continue
 ```
 
 - `more-above` and `more-below` come from the scroll actions the node offers. They tell the model that the list
-  has content it has not seen.
+  has content it has not seen. Some apps offer the scroll up at the top too: once it moves nothing, `agent/ListTops`
+  leaves `more-above` out while the list shows the same first rows.
 - `screen/ScreenBusy` detects loading indicators, so the agent does not act on a half-drawn screen.
 
 **Acting on the picture.** `ToolExecutor` attaches a plain screenshot to every screen it returns, and `AgentLoop` adds

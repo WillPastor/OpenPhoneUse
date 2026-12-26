@@ -6,6 +6,7 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ### Fixed
 
+- In apps such as YouTube, OpenPhoneUse could keep scrolling up at the top of a list, because the app still offered it. It now stops expecting more above once a scroll up moves nothing.
 - If a form replaced a field just before typing, OpenPhoneUse could overwrite the new field. It now rechecks the field and its contents before writing.
 - The Dev build now excludes its own windows from screen reads so the agent cannot mistake old chat messages for live prompts.
 - A reminder set for a time like 02:30 on the day the clocks go forward could come an hour late the next morning. It now comes at the time you asked for. (#93)

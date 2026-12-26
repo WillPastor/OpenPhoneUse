@@ -25,17 +25,19 @@ class CompressedScreen(
     /** The space of the observation the model was given for this screen; null before it is given one. */
     val space: CoordinateSpace? = null,
     private val layout: ScreenLayout? = null,
+    /** Lists the model is not told to scroll up: they are at their top although the app still offers it. */
+    private val atTop: Set<Int> = emptySet(),
 ) {
     /** What the model reads: [text] with every position in [space]. [text] itself stays in display pixels. */
-    val shownText: String by lazy { if (space == null) text else layout?.render(space) ?: text }
+    val shownText: String by lazy { if (space == null) text else layout?.render(space, atTop) ?: text }
 
     /** Whether [other] is the same observation; [shownIn] copies share its elements. */
     fun sameRead(other: CompressedScreen?): Boolean = other != null && elements === other.elements
 
-    /** This screen as shown to the model in [space]. */
-    fun shownIn(space: CoordinateSpace): CompressedScreen = CompressedScreen(
+    /** This screen as shown to the model in [space], without the more-above of the lists in [atTop]. */
+    fun shownIn(space: CoordinateSpace, atTop: Set<Int> = emptySet()): CompressedScreen = CompressedScreen(
         text, elements, labels, packageName, fullLabels, displayWidth, displayHeight, density, listContinues,
-        captureBlocked, dialogWindows, keyboardOpen, space, layout,
+        captureBlocked, dialogWindows, keyboardOpen, space, layout, atTop,
     )
 
     /** The part of element [index] that can be touched. */
@@ -70,12 +72,15 @@ class ScreenLayout(
 ) {
     class Row(val text: String, val x: Int, val y: Int)
 
-    /** In [space], or in display pixels without one. */
-    fun render(space: CoordinateSpace?): String = buildString {
+    /** In [space], or in display pixels without one; the elements in [atTop] without their more-above. */
+    fun render(space: CoordinateSpace?, atTop: Set<Int> = emptySet()): String = buildString {
         append("app: ").append(app).append(" | ")
         append(space?.describe() ?: "screen ${display.width}x${display.height}").append(notes)
-        for (r in rows) {
-            append('\n').append(r.text).append(" (").append(space?.xFromDisplay(r.x) ?: r.x)
+        rows.forEachIndexed { at, r ->
+            // The marks come after the label, so the last one is never the label's own text.
+            val mark = if (at + 1 in atTop) r.text.lastIndexOf(TreeCompressor.MORE_ABOVE) else -1
+            val text = if (mark < 0) r.text else r.text.removeRange(mark, mark + TreeCompressor.MORE_ABOVE.length)
+            append('\n').append(text).append(" (").append(space?.xFromDisplay(r.x) ?: r.x)
                 .append(',').append(space?.yFromDisplay(r.y) ?: r.y).append(')')
         }
         append(tail)
@@ -86,6 +91,9 @@ object TreeCompressor {
     private const val MAX_LABEL = 80
     /** In the header when a list goes on below what is shown. */
     const val LIST_CONTINUES = "list continues below (more-below): scroll to see the rest"
+
+    /** On a list that can scroll back up. */
+    internal const val MORE_ABOVE = " more-above"
 
     private class Entry(val node: UiNode, val fullLabel: String) {
         val label = truncate(fullLabel)
@@ -145,7 +153,7 @@ object TreeCompressor {
         if (n.editable) sb.append(" editable")
         if (n.scrollable) {
             sb.append(" scrollable")
-            if (n.moreBefore) sb.append(if (n.horizontal) " more-left" else " more-above")
+            if (n.moreBefore) sb.append(if (n.horizontal) " more-left" else MORE_ABOVE)
             if (n.moreAfter) sb.append(if (n.horizontal) " more-right" else " more-below")
         }
         if (n.checkable) sb.append(if (n.checked) " checked" else " unchecked")
