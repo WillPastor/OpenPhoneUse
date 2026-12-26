@@ -68,7 +68,7 @@ class ScreenJournal {
         private const val MAX_NAMED = 4
         /** Identical rounds (same step, same screen before and after) after which the step is refused. */
         private const val LOOP_ROUNDS = 2
-        private const val DIGEST_LABELS = 8
+        private const val DIGEST_LABELS = 12
 
         /** The screen as it is, digits included: what a step changed, however small. */
         fun exactPrint(screen: CompressedScreen): Int = (screen.packageName + "\n" + screen.text).hashCode()
@@ -84,12 +84,24 @@ class ScreenJournal {
 
         private const val SCREEN_HEADER = "# Screen"
 
-        // TreeCompressor already bounds displayed labels and marks truncation. Cutting again here
-        // can quietly turn a value into a different one when the user switches apps.
-        fun digest(screen: CompressedScreen): String {
-            val labels = screen.labels.values.asSequence().filter { it.isNotBlank() }
-                .take(DIGEST_LABELS).joinToString(" | ")
-            return "[earlier screen: ${screen.packageName} · $labels]"
+        /**
+         * [screen] in one line, now that [next] is shown in full. What stands in the same place on both is left out:
+         * the toolbar and filters come first, so after a scroll they would take the room of the items that left. When
+         * that is still too much, what moved but is still shown goes too (a toolbar that shrank, items further down).
+         */
+        fun digest(screen: CompressedScreen, next: CompressedScreen? = null): String {
+            // TreeCompressor already bounds displayed labels and marks truncation. Cutting again here
+            // can quietly turn a value into a different one when the user switches apps.
+            fun placed(s: CompressedScreen) = s.labels.filterValues { it.isNotBlank() }.map { (i, label) -> label to s.elements[i]?.bounds }
+            val all = placed(screen)
+            val stays = next?.let(::placed).orEmpty().toSet()
+            var labels = all.filter { it !in stays }.ifEmpty { all }.map { it.first }
+            if (labels.size > DIGEST_LABELS) {
+                val shown = stays.mapTo(HashSet()) { it.first }
+                labels = labels.filter { it !in shown }.ifEmpty { labels }
+            }
+            val more = (labels.size - DIGEST_LABELS).takeIf { it > 0 }?.let { " | +$it more" }.orEmpty()
+            return "[earlier screen: ${screen.packageName} · ${labels.take(DIGEST_LABELS).joinToString(" | ")}$more]"
         }
     }
 }

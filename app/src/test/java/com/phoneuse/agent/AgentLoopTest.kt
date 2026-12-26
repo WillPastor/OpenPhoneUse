@@ -1066,6 +1066,33 @@ class AgentLoopTest {
         assertEquals(1, texts(model.inputs[0]).count { "# Screen\napp: com.app" in it })
     }
 
+    /** A list under eight fixed buttons. Each scroll down shows the next two items. */
+    private fun longList(): FakeDeviceController {
+        fun page(n: Int) = snap.copy(roots = List(8) { button("bar $it", 10 + it) } + List(2) { button("item ${n * 2 + it}", 500 + it * 300 + n) })
+        val dev = FakeDeviceController(listOf(page(0)))
+        dev.snapshotHook = { page(dev.calls.count { it.startsWith("scroll") }) }
+        return dev
+    }
+
+    private fun down() = turn(call("scroll", """{"direction":"down"}"""))
+
+    private fun earlierScreens(input: List<InputItem>) = input.mapNotNull {
+        (it as? InputItem.UserText)?.text ?: (it as? InputItem.FunctionOutput)?.output
+    }.filter { "[earlier screen: " in it }.map { it.substringAfter("[earlier screen: ") }
+
+    @Test fun theItemsThatScrolledAwayStayInTheInput() = runTest {
+        val model = FakeModelClient(listOf(down(), down(), finish()))
+        rig(model, dev = longList()).loop.run(emptyList(), "t", observeFirst = true).toList()
+        assertEquals(listOf("com.app · item 0 | item 1]", "com.app · item 2 | item 3]"), earlierScreens(model.inputs[2]))
+    }
+
+    @Test fun theHelperAlsoKeepsTheItemsThatScrolledAway() = runTest {
+        val helper = FakeModelClient(listOf(down(), down(), turn(text = "done")))
+        rig(FakeModelClient(listOf(delegate(), finish())), dev = longList(), helper = helper)
+            .loop.run(emptyList(), "t", observeFirst = true).toList()
+        assertEquals(listOf("com.app · item 0 | item 1]", "com.app · item 2 | item 3]"), earlierScreens(helper.inputs[2]))
+    }
+
     @Test fun textThatLooksLikeAScreenIsNeverCut() = runTest {
         val model = FakeModelClient(listOf(turn(call("list_apps")), tap(), tap(), finish()))
         val dev = FakeDeviceController(listOf(snap))

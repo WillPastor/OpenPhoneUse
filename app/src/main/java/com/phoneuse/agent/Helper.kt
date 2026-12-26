@@ -114,7 +114,7 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
             var out = result.output
             result.screen?.let { screen ->
                 // Only the newest screen stays in full, as in the main loop; a revisit says so.
-                shown?.let { old -> input[screenAt] = digested(input[screenAt], old) }
+                shown?.let { old -> input[screenAt] = digested(input[screenAt], old, screen) }
                 screenAt = input.size
                 shown = screen
                 current = screen
@@ -176,9 +176,9 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
             r.screen?.let { append("\n\n# Screen\n").append(it.shownText) }
         }
 
-        /** [item] with [screen]'s tree replaced by its one-line digest. */
-        private fun digested(item: InputItem, screen: CompressedScreen): InputItem {
-            fun cut(text: String) = if (text.endsWith(screen.shownText)) text.dropLast(screen.shownText.length) + ScreenJournal.digest(screen) else text
+        /** [item] with [screen]'s tree replaced by its one-line digest, as [next] takes its place. */
+        private fun digested(item: InputItem, screen: CompressedScreen, next: CompressedScreen): InputItem {
+            fun cut(text: String) = if (text.endsWith(screen.shownText)) text.dropLast(screen.shownText.length) + ScreenJournal.digest(screen, next) else text
             return when (item) {
                 is InputItem.FunctionOutput -> item.copy(output = cut(item.output))
                 is InputItem.UserText -> item.copy(text = cut(item.text))

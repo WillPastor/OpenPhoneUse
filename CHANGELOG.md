@@ -6,6 +6,7 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ### Fixed
 
+- On a long list, OpenPhoneUse could scroll up and down over the same items, because it remembered only the toolbar of the screens it had left. It now remembers the items that scrolled away.
 - If a form replaced a field just before typing, OpenPhoneUse could overwrite the new field. It now rechecks the field and its contents before writing.
 - The Dev build now excludes its own windows from screen reads so the agent cannot mistake old chat messages for live prompts.
 - A reminder set for a time like 02:30 on the day the clocks go forward could come an hour late the next morning. It now comes at the time you asked for. (#93)

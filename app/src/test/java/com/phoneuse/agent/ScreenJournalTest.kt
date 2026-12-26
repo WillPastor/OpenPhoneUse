@@ -1,6 +1,7 @@
 package com.phoneuse.agent
 
 import com.phoneuse.screen.Bounds
+import com.phoneuse.screen.CompressedScreen
 import com.phoneuse.screen.ScreenSnapshot
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.screen.UiNode
@@ -120,10 +121,58 @@ class ScreenJournalTest {
         labels.forEach { assertTrue(digest, it in digest) }
     }
 
-    @Test fun digestNeverExpandsAnAlreadyShortenedLabelOrIncludesTheNinthItem() {
-        val page = screen("a".repeat(110) + "hidden", "b", "c", "d", "e", "f", "g", "h", "ninth")
+    @Test fun digestNeverExpandsAnAlreadyShortenedLabelOrIncludesMoreThanTwelveItems() {
+        val page = screen("a".repeat(110) + "hidden", *Array(11) { "item $it" }, "thirteenth", "fourteenth")
         val digest = ScreenJournal.digest(page)
         assertTrue(page.labels.values.first() in digest)
-        assertTrue("hidden" !in digest && "ninth" !in digest)
+        assertTrue("hidden" !in digest && "teenth" !in digest)
+        assertTrue(digest, digest.endsWith("item 10 | +2 more]"))
+    }
+
+    /** A results page: eight buttons above the list, which [offset] scrolls. */
+    private fun results(offset: Int, titles: List<String>, app: String = "com.video"): CompressedScreen {
+        val bar = List(8) { "button $it" }.mapIndexed { i, t -> node(i, t, Bounds(i * 100, 0, i * 100 + 90, 90)) }
+        val rows = titles.mapIndexed { i, t -> node(8 + i, t, Bounds(0, 100 + i * 500 - offset, 1000, 580 + i * 500 - offset)) }
+        return TreeCompressor.compress(ScreenSnapshot(app, 1080, 2400, bar + rows.filter { it.bounds.top >= 100 && it.bounds.top < 2400 }))
+    }
+
+    private fun node(at: Int, text: String, bounds: Bounds) = UiNode(
+        windowId = 0, path = listOf(at), className = "Button", text = text, contentDescription = null,
+        hint = null, viewId = null, bounds = bounds, clickable = true,
+    )
+
+    private val videos = List(8) { "Video $it, 1${it}0 thousand views" }
+
+    /** On YouTube the eight labels kept were all buttons above the results, so the agent scrolled back to read them again. */
+    @Test fun aDigestKeepsTheItemsThatScrolledAwayAndNotTheToolbar() {
+        val top = results(0, videos)
+        val down = results(1500, videos)
+        val digest = ScreenJournal.digest(top, down)
+        for (gone in videos.take(3)) assertTrue(digest, gone in digest)
+        assertTrue(digest, "button" !in digest)
+        val back = ScreenJournal.digest(down, top)
+        for (gone in videos.subList(5, 8)) assertTrue(back, gone in back)
+        assertTrue(back, "button" !in back)
+    }
+
+    /** A browser hides its address bar on the first scroll, so the page's own buttons move up with it. */
+    @Test fun aToolbarThatMovedDoesNotPushOutTheItems() {
+        val buttons = List(12) { "button $it" }.toTypedArray()
+        val digest = ScreenJournal.digest(screen("address", *buttons, "first", "second", "third"), screen(*buttons, "third", "fourth"))
+        assertEquals("[earlier screen: viva.republica.toss · address | first | second]", digest)
+    }
+
+    /** Two items can share a price: dropping it because the next screen shows the same one would leave this item without. */
+    @Test fun aRepeatedValueStaysWithItsItemWhileThereIsRoom() {
+        assertEquals("[earlier screen: viva.republica.toss · A | 5,000원 | B | 7,000원]",
+            ScreenJournal.digest(screen("A", "5,000원", "B", "7,000원"), screen("C", "9,000원", "D", "5,000원")))
+    }
+
+    @Test fun aValueThatChangedInItsPlaceIsKept() {
+        assertEquals("[earlier screen: viva.republica.toss · 70,100원]", ScreenJournal.digest(screen("삼성전자", "70,100원"), screen("삼성전자", "70,200원")))
+    }
+
+    @Test fun aScreenThatDidNotChangeKeepsItsFirstLabels() {
+        assertEquals("[earlier screen: viva.republica.toss · 자산 | 수익]", ScreenJournal.digest(screen("자산", "수익"), screen("자산", "수익")))
     }
 }

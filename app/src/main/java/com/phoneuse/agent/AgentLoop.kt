@@ -266,7 +266,7 @@ class AgentLoop(
         val transfers = TransferHarness()
         fun addOutput(item: InputItem, screen: CompressedScreen?) {
             if (screen != null) {
-                shownScreen?.let { if (screenAt >= 0) input[screenAt] = elideScreen(input[screenAt], it) }
+                shownScreen?.let { if (screenAt >= 0) input[screenAt] = elideScreen(input[screenAt], it, screen) }
                 screenAt = input.size
                 shownScreen = screen
             }
@@ -688,12 +688,12 @@ class AgentLoop(
         else -> null
     }
 
-    /** [item] with [screen]'s tree replaced by its one-line digest; the result line before it stays. */
-    private fun elideScreen(item: InputItem, screen: CompressedScreen): InputItem {
+    /** [item] with [screen]'s tree replaced by its one-line digest, as [next] takes its place; the result line before it stays. */
+    private fun elideScreen(item: InputItem, screen: CompressedScreen, next: CompressedScreen): InputItem {
         val text = screenText(item) ?: return item
         val tree = screen.shownText
         if (tree.isEmpty() || !text.endsWith(tree)) return item
-        val cut = text.dropLast(tree.length) + ScreenJournal.digest(screen)
+        val cut = text.dropLast(tree.length) + ScreenJournal.digest(screen, next)
         return when (item) {
             is InputItem.FunctionOutput -> item.copy(output = cut)
             is InputItem.UserText -> item.copy(text = cut)
