@@ -12,8 +12,8 @@ import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.util.Log
 import com.phoneuse.app.SettingsStore
+import com.phoneuse.log.AppLog as Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,6 +65,7 @@ class VoiceRecognizer(
             emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
             return
         }
+        Log.i(TAG, "listening: $engine, ${start.languageTag}, waits ${start.waitSeconds} s")
         val id = ++session
         main.removeCallbacksAndMessages(null)
         dictation?.close()
@@ -167,6 +168,7 @@ class VoiceRecognizer(
 
     private fun finish(results: List<String>, timedOut: Boolean = false) {
         val text = finalText(_state.value, results)
+        Log.i(TAG, "heard ${Log.words(text)}" + if (timedOut) ", but the recognizer never finished" else "")
         session++
         main.removeCallbacksAndMessages(null)
         // A provider that never sent a terminal callback may still own the mic. Give a retry a new listener and service session.
@@ -226,6 +228,7 @@ class VoiceRecognizer(
         override fun onResults(results: Bundle?) = current { finish(texts(results)) }
 
         override fun onError(error: Int) = current {
+            Log.w(TAG, "recognizer error $error (${voiceErrorOf(error)})")
             val retry = start.reconnectAfter(error, _state.value)
             // A manual stop that ends in "no match" still has whatever was heard.
             if (_state.value.partial.isNotBlank() && voiceErrorOf(error) == VoiceError.NO_MATCH) {

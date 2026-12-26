@@ -47,8 +47,8 @@ private suspend fun buildExport(context: Context, options: ExportOptions): Expor
     ExportFormats.build(readAll(AppGraph.chats), options, System.currentTimeMillis(), attachmentFile = { AttachmentFiles.resolve(it, dir) })
 }
 
-/** Writes [file] to Downloads (MediaStore, no permission needed), as the old one-tap JSON export did. */
-private suspend fun saveToDownloads(context: Context, file: ExportFile) = withContext(Dispatchers.IO) {
+/** Writes [file] to Downloads (MediaStore, no permission needed), as the old one-tap JSON export did. Also for the app log. */
+internal suspend fun saveToDownloads(context: Context, file: ExportFile) = withContext(Dispatchers.IO) {
     val resolver = context.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.Downloads.DISPLAY_NAME, file.name)

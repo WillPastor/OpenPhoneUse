@@ -20,7 +20,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.CalendarContract
-import android.util.Log
+import com.phoneuse.log.AppLog as Log
 
 /**
  * Device triggers (charger, Bluetooth, headset, Wi-Fi) and calendar changes. Dynamic receivers only arrive

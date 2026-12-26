@@ -188,7 +188,7 @@ private fun AnchoredSegment(anchor: String, content: @Composable () -> Unit) {
 
 /** "고급": tools for looking into how a run went, and experimental features (off by default). */
 @Composable
-internal fun AdvancedPage(settings: SettingsStore, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AdvancedPage(settings: SettingsStore, onOpenLog: () -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var diagnosticControls by remember { mutableStateOf(com.phoneuse.chat.diagnosticsEnabled(context)) }
@@ -200,6 +200,8 @@ internal fun AdvancedPage(settings: SettingsStore, onBack: () -> Unit, modifier:
                 com.phoneuse.chat.setDiagnostics(context, it)
                 diagnosticControls = it
             }
+            NavRow(PuIcons.File, tr("App log", "앱 로그"), null, onClick = onOpenLog,
+                sub = tr("What the app did lately, to share when something goes wrong", "앱이 최근에 한 일이에요. 문제가 생기면 공유하세요"))
             NavRow(PuIcons.Gear, tr("App info in Android settings", "Android 앱 정보"), null, onClick = { Permissions.openAppDetails(context) },
                 sub = tr("Storage, battery use, force stop", "저장공간, 배터리 사용량, 강제 종료"))
         }
@@ -287,7 +289,7 @@ internal fun PrivacyPage(
     if (deleteAllDialog) {
         DeleteDialog(
             title = tr("Delete all chats and memory?", "모든 대화와 기억을 지울까요?"),
-            body = tr("Saved chats and messages, memories, app tips, 'About me', notification history, routines and usage will all be deleted. ", "저장된 대화와 메시지, 기억, 앱 조작 요령, '나에 대해', 알림 기록, 루틴과 사용량이 전부 지워져요. ") +
+            body = tr("Saved chats and messages, memories, app tips, 'About me', notification history, routines, usage and the app log will all be deleted. ", "저장된 대화와 메시지, 기억, 앱 조작 요령, '나에 대해', 알림 기록, 루틴, 사용량과 앱 로그가 전부 지워져요. ") +
                 tr("This can't be undone. Sign-ins and keys stay (you can remove them under Permissions).", "되돌릴 수 없어요. 로그인과 키는 남아요(권한 화면에서 해제할 수 있어요)."),
             confirm = tr("Delete all", "모두 삭제"),
             onConfirm = {

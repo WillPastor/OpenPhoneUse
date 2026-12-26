@@ -8,9 +8,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.SystemClock
-import android.util.Log
 import com.phoneuse.app.AppGraph
 import com.phoneuse.i18n.tr
+import com.phoneuse.log.AppLog as Log
 import com.phoneuse.overlay.OverlayUserGate
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.skydive.auth.ChatGptLogin

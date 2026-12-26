@@ -1,6 +1,7 @@
 package com.phoneuse.app
 
 import com.phoneuse.i18n.tr
+import com.phoneuse.log.LogReport
 import android.app.NotificationManager
 import android.content.Context
 import com.phoneuse.chat.ChatDb
@@ -17,8 +18,8 @@ import java.io.File
 /**
  * Settings "모든 데이터 지우기", all of it in one place and off the main thread: conversations, the
  * notification history, usage counts, routines with their reminders, queued runs, geofences and any unreadable
- * routines file kept aside, memories and app tips, the "나에 대해" text, this app's notifications in the shade, the camera
- * cache, and finally the database file is compacted so deleted text leaves the disk. Connector sign-ins stay
+ * routines file kept aside, memories and app tips, the "나에 대해" text, this app's notifications in the shade, the app
+ * log, the camera cache, and finally the database file is compacted so deleted text leaves the disk. Connector sign-ins stay
  * (the dialog says so). Each part fails on its own, so one broken store never keeps the rest; the result names
  * the parts that failed.
  */
@@ -58,6 +59,7 @@ object FullWipe {
                     if (p.about.isNotEmpty()) AppGraph.settings.setPersonalization(p.copy(about = ""))
                 },
                 tr("Notifications", "알림") to { app.getSystemService(NotificationManager::class.java)?.cancelAll() },
+                tr("App log", "앱 로그") to { LogReport.delete(app) },
                 tr("Temporary photos", "사진 임시 파일") to { File(app.cacheDir, "camera").deleteRecursively() },
                 // Last, after every delete: deleted text leaves the full-text segments and the free pages.
                 tr("Storage cleanup", "저장 공간 정리") to {

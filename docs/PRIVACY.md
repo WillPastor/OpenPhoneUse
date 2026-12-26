@@ -36,6 +36,7 @@ You can stop a task at any time with **Stop**. The app always asks before paymen
 
 - Chats, attachments you add, memories, routines and settings, in the app's private storage.
 - Sign-ins, API keys and connector tokens, encrypted with a key kept in the Android Keystore. They are never written to logs.
+- A log of what the app did in the last week, 2 MB at most: steps, times, voice input and errors. Your messages, screen text and keys are not in it, though an error can quote a few words. It leaves the phone only when you share it under **Settings → Advanced → App log**, and you can delete it there. Test builds made from the source code also log screen text and what you asked for; that page says so.
 
 ## Your choices
 

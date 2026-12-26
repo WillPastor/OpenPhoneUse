@@ -114,6 +114,8 @@ Then, on the device:
    adb logcat -s PU_TRACE:* PhoneUse:*
    ```
 
+   Without a computer, **Settings → Advanced → App log** shares the same lines, kept for a week. Code that logs imports `com.phoneuse.log.AppLog as Log`; lines sent straight to `android.util.Log` are not kept.
+
 Some things will waste your afternoon if you do not know them:
 
 - **`am force-stop` turns the accessibility service off** on the emulator, and a reinstall can too. If taps stop working, check the switch before you suspect your change.

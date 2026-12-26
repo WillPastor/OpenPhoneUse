@@ -15,6 +15,12 @@ class SettingsIndexTest {
         assertTrue(SettingsIndex.search("  API KEY ").any { it.id == "accounts" })
     }
 
+    @Test fun theAppLogIsTheFirstThingFoundForLog() {
+        assertEquals("advanced.log", SettingsIndex.search("app log").first().id)
+        assertTrue(SettingsIndex.search("로그").any { it.id == "advanced.log" })
+        assertTrue(SettingsIndex.search("report a problem").any { it.id == "advanced.log" })
+    }
+
     @Test fun namesThatStartWithTheQueryComeFirst() {
         assertEquals("memory.manage", SettingsIndex.search("기억 관리").first().id)
         assertEquals("perm.MICROPHONE", SettingsIndex.search("마이크").first().id)
@@ -38,6 +44,7 @@ class SettingsIndexTest {
     @Test fun subPagesGoBackToTheirParent() {
         assertEquals(SettingsDest.MODELS, parentOf(SettingsDest.PROVIDER))
         assertEquals(SettingsDest.PRIVACY, parentOf(SettingsDest.EXPORT))
+        assertEquals(SettingsDest.ADVANCED, parentOf(SettingsDest.LOG))
         assertEquals(SettingsDest.ABOUT, parentOf(SettingsDest.LICENSES))
         assertEquals(SettingsDest.MAIN, parentOf(SettingsDest.PERMISSIONS))
     }

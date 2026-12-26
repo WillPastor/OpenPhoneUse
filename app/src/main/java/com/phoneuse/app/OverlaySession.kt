@@ -1,6 +1,5 @@
 package com.phoneuse.app
 
-import android.util.Log
 import com.phoneuse.agent.AgentEvent
 import com.phoneuse.agent.AppInfo
 import com.phoneuse.agent.DeviceController
@@ -14,6 +13,7 @@ import com.phoneuse.agent.SettleKind
 import com.phoneuse.agent.TwoFingerGesture
 import com.phoneuse.agent.UserGate
 import com.phoneuse.assist.VoiceBridge
+import com.phoneuse.log.AppLog as Log
 import com.phoneuse.overlay.AgentPhase
 import com.phoneuse.overlay.AgentUiState
 import com.phoneuse.overlay.OverlayManager

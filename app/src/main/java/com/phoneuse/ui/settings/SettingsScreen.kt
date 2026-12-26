@@ -127,6 +127,7 @@ fun styleSummary(p: Personalization): String =
 internal fun parentOf(dest: SettingsDest): SettingsDest = when (dest) {
     SettingsDest.PROVIDER -> SettingsDest.MODELS
     SettingsDest.EXPORT -> SettingsDest.PRIVACY
+    SettingsDest.LOG -> SettingsDest.ADVANCED
     SettingsDest.LICENSES -> SettingsDest.ABOUT
     else -> SettingsDest.MAIN
 }
@@ -210,7 +211,8 @@ fun SettingsScreen(
             SettingsDest.NOTIFICATIONS -> NotificationsPage(settings, resumeTick, back, modifier)
             SettingsDest.VOICE -> VoicePage(settings, back, modifier)
             SettingsDest.DISPLAY -> DisplayPage(settings, theme, back, modifier)
-            SettingsDest.ADVANCED -> AdvancedPage(settings, back, modifier)
+            SettingsDest.ADVANCED -> AdvancedPage(settings, onOpenLog = { go(SettingsDest.LOG, null) }, back, modifier)
+            SettingsDest.LOG -> LogPage(back, modifier)
             SettingsDest.ABOUT -> AboutPage(onOpenLicenses = { go(SettingsDest.LICENSES, null) }, back, modifier)
             SettingsDest.LICENSES -> LicensesPage(onBack = back, modifier = modifier)
             else -> Unit

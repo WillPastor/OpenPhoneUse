@@ -4,7 +4,7 @@ import android.app.Notification
 import android.app.Service
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.util.Log
+import com.phoneuse.log.AppLog as Log
 
 /**
  * startForeground for a service started with startForegroundService. Every such start must reach

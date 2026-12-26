@@ -6,7 +6,6 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import android.widget.Toast
 import com.phoneuse.agent.AgentEvent
 import com.phoneuse.agent.AgentLoop
@@ -39,6 +38,7 @@ import com.phoneuse.chat.StepLog
 import com.phoneuse.files.AndroidExifReader
 import com.phoneuse.files.AttachmentStore
 import com.phoneuse.files.FileTools
+import com.phoneuse.log.AppLog as Log
 import com.phoneuse.model.WebSearch
 import com.phoneuse.model.ModelAuth
 import com.phoneuse.model.ModelException
@@ -298,6 +298,7 @@ class AgentRunner(
                 _liveWebSearch.value = ReplyExtras.NONE
             }
         }
+        Log.i(TAG, "${Log.TASK} source=$source attachments=${files.size} request=${Log.words(text)}")
         launched.start()
         return true
     }
@@ -324,9 +325,12 @@ class AgentRunner(
     }
 
     fun steer(text: String): Boolean {
-        if (finishing || job?.isActive != true) return false
-        val queue = steering ?: return false
-        if (!queue.post(text)) return false
+        val queue = steering?.takeIf { !finishing && job?.isActive == true }
+        if (queue?.post(text) != true) {
+            Log.w(TAG, "not taken by the task, which is starting or ending: ${Log.words(text)}")
+            return false
+        }
+        Log.i(TAG, "said during the task: ${Log.words(text)}")
         session?.addLine(tr("Me: $text", "나: $text"))
         return true
     }
@@ -487,6 +491,7 @@ class AgentRunner(
                 personalization, policy.inject, policy.offerRemember, webSearch,
                 AgentPrompt.instructions(vision.format, images),
             )
+            noteModel(backend, options)
             val model = backend.client(options.copy(useSocket = true), http)
             // The fast helper (delegate): the provider's light model at low effort, unless the run already uses it
             // (a provider without a light model has no helper).
@@ -600,7 +605,7 @@ class AgentRunner(
                     is AgentEvent.Acting -> st.runSteps.append(
                         com.phoneuse.chat.StepLog(event.description, diagnostic = event.diagnostic?.takeIf { com.phoneuse.chat.diagnosticsEnabled(context) }),
                         event.stepId,
-                    )
+                    ).also { noteStep(event) }
                     is AgentEvent.PlanUpdated -> st.runSteps.append(event.plan.asStep())
                     is AgentEvent.StepDetail -> st.runSteps.result(event.stepId, event.direct, event.uncertain)
                     is AgentEvent.StepObserved -> st.runSteps.observed(event.stepId, event.observation)
@@ -653,6 +658,13 @@ class AgentRunner(
             st.reply = msg.error
             overlay.update(AgentEvent.Failed(msg.error))
         }
+    }
+
+    private fun noteModel(backend: ModelBackend, options: ModelOptions) = Log.i(TAG, "model: ${backend.mode} ${options.model}")
+
+    /** Debug builds have the whole call in PU_TRACE; here is only which tool it was. */
+    private fun noteStep(event: AgentEvent.Acting) {
+        if (!com.phoneuse.BuildConfig.DEBUG) event.diagnostic?.let { Log.i(TAG, "step ${event.stepId}: $it") }
     }
 
     private fun hasMcpTools(tools: com.phoneuse.agent.ConnectorTools?): Boolean =
@@ -755,6 +767,7 @@ class AgentRunner(
         updates?.finish()
         val id = e.conversation
         val answer = e.reply
+        Log.i(TAG, "task ended: ${e.outcome}, ${e.modelCalls} model calls, error ${e.failureCode}, answer ${Log.words(answer)}")
         // Not on the "Stopped" reply of a Stop that came just after the failure.
         val usageLimit = !e.cancelled && e.failureCode == ModelException.PLAN_USAGE_LIMIT
         if (e.outcome == RunOutcome.FINISHED) liftPlanPause()

@@ -82,7 +82,7 @@ object AppGraph {
         scope.launch {
             settings.themeMode
                 .catch { e ->
-                    android.util.Log.w("AppGraph", "reading the theme failed", e)
+                    com.phoneuse.log.AppLog.w("AppGraph", "reading the theme failed", e)
                     emit(ThemeMode.SYSTEM)
                 }
                 .collect { theme.value = it }
@@ -116,7 +116,7 @@ object AppGraph {
             try {
                 AttachmentStore(app).sweep(sqliteChats.attachmentFiles())
             } catch (e: Exception) {
-                android.util.Log.w("AppGraph", "attachment sweep failed", e)
+                com.phoneuse.log.AppLog.w("AppGraph", "attachment sweep failed", e)
             }
         }
         // Notification history past its 7 days goes even when no notification arrives (access revoked).
@@ -124,7 +124,7 @@ object AppGraph {
             try {
                 com.phoneuse.phone.NotificationStore.get(app).prune()
             } catch (e: Exception) {
-                android.util.Log.w("AppGraph", "notification prune failed", e)
+                com.phoneuse.log.AppLog.w("AppGraph", "notification prune failed", e)
             }
         }
         usage = UsageStore(app)
@@ -132,7 +132,7 @@ object AppGraph {
         connectors = Connectors(
             http,
             ConnectorStore(read = { settings.readSecret(it) }, write = { k, v -> settings.writeSecret(k, v) }),
-            log = { android.util.Log.w("Connectors", it) },
+            log = { com.phoneuse.log.AppLog.w("Connectors", it) },
         )
         runner = AgentRunner(app, settings, http, chats, uiVisible, usage, memories, memories, SqliteConversationSearch(app), connectors, routes = memories)
         // A run the previous process died in left its question unanswered: say so in that conversation.
@@ -149,7 +149,7 @@ object AppGraph {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.w("AppGraph", "marking interrupted runs failed", e)
+                com.phoneuse.log.AppLog.w("AppGraph", "marking interrupted runs failed", e)
             }
         }
         // Routines: alarms, geofences and deferred runs; needs the runner.
@@ -213,7 +213,7 @@ object AppGraph {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("AppGraph", "pruning conversations failed", e)
+            com.phoneuse.log.AppLog.w("AppGraph", "pruning conversations failed", e)
         }
     }
 }

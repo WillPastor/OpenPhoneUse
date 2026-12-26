@@ -11,13 +11,13 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.location.LocationManager
 import android.os.Build
-import android.util.Log
 import com.phoneuse.R
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.QuietHours
 import com.phoneuse.app.Source
 import com.phoneuse.cards.PermissionCard
 import com.phoneuse.i18n.tr
+import com.phoneuse.log.AppLog as Log
 import com.phoneuse.notify.AppScreen
 import com.phoneuse.notify.Notifier
 import com.phoneuse.notify.NotifyText

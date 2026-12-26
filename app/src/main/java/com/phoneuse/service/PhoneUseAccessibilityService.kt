@@ -10,9 +10,9 @@ import android.content.IntentFilter
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityWindowInfo
 import android.os.SystemClock
-import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.phoneuse.BuildConfig
+import com.phoneuse.log.AppLog as Log
 import com.phoneuse.overlay.AgentPhase
 import com.phoneuse.overlay.OverlayManager
 import com.phoneuse.overlay.OverlayUserGate

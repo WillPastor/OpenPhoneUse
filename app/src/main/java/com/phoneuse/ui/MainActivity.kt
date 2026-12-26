@@ -416,7 +416,7 @@ private fun AppRoot(
         try {
             AppGraph.connectors.store.load()
         } catch (e: Exception) {
-            android.util.Log.w("PhoneUse", "loading connectors failed", e)
+            com.phoneuse.log.AppLog.w("PhoneUse", "loading connectors failed", e)
         }
     }
     val connectorsSummary = (listOfNotNull("Google".takeIf { connectorGoogle?.connected == true }) + connectorServers.filter { it.enabled }.map { it.name })
@@ -434,7 +434,7 @@ private fun AppRoot(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("PhoneUse", "model list unavailable: ${e.javaClass.simpleName}")
+            com.phoneuse.log.AppLog.w("PhoneUse", "model list unavailable: ${e.javaClass.simpleName}")
         }
     }
     val webSearch by settings.webSearch.collectAsState(true)

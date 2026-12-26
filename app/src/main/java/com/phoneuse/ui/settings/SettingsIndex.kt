@@ -4,7 +4,7 @@ import com.phoneuse.i18n.tr
 
 /** Where a setting lives: one of the settings pages, or a board of its own outside them. */
 enum class SettingsDest(val external: Boolean = false) {
-    MAIN, MODELS, PROVIDER, PERMISSIONS, PRIVACY, EXPORT, PHONE_CONTROL, PERSONAL, NOTIFICATIONS, VOICE, DISPLAY, ADVANCED, ABOUT, LICENSES,
+    MAIN, MODELS, PROVIDER, PERMISSIONS, PRIVACY, EXPORT, PHONE_CONTROL, PERSONAL, NOTIFICATIONS, VOICE, DISPLAY, ADVANCED, LOG, ABOUT, LICENSES,
     MEMORY_BOARD(true), CONNECTORS_BOARD(true), USAGE_BOARD(true), SKYDIVE_SHEET(true),
 }
 
@@ -21,6 +21,7 @@ fun SettingsDest.title(): String = when (this) {
     SettingsDest.VOICE -> tr("Voice", "음성")
     SettingsDest.DISPLAY -> tr("Display", "화면 표시")
     SettingsDest.ADVANCED -> tr("Advanced", "고급")
+    SettingsDest.LOG -> tr("App log", "앱 로그")
     SettingsDest.ABOUT -> tr("About", "앱 정보")
     SettingsDest.LICENSES -> tr("Open-source licenses", "오픈소스 라이선스")
     SettingsDest.MEMORY_BOARD -> tr("Memory", "기억")
@@ -95,6 +96,7 @@ object SettingsIndex {
         // Advanced and about
         SettingEntry("advanced.geminiLive", SettingsDest.ADVANCED, "Gemini Live (experimental)", "Gemini Live (실험)", listOf("experimental", "실험", "live", "라이브", "gemini", "제미나이")),
         SettingEntry("advanced.diagnostics", SettingsDest.ADVANCED, "Show diagnostic controls", "진단 도구 표시", listOf("debug", "디버그", "log", "로그")),
+        SettingEntry("advanced.log", SettingsDest.LOG, "App log", "앱 로그", listOf("logs", "logcat", "debug", "디버그", "bug", "버그", "report a problem", "문제 신고", "error", "오류", "share", "공유")),
         SettingEntry("about.version", SettingsDest.ABOUT, "Version", "버전", listOf("app info", "앱 정보", "build")),
         SettingEntry("about.licenses", SettingsDest.LICENSES, "Open-source licenses", "오픈소스 라이선스", listOf("license", "라이선스", "open source")),
     )

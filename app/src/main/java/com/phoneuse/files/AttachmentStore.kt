@@ -10,10 +10,10 @@ import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Log
 import androidx.core.content.FileProvider
 import com.phoneuse.chat.Attachment
 import com.phoneuse.chat.AttachmentFiles
+import com.phoneuse.log.AppLog as Log
 import com.phoneuse.model.InputItem
 import com.phoneuse.service.AccessibilityDeviceController
 import com.phoneuse.service.PhoneUseAccessibilityService

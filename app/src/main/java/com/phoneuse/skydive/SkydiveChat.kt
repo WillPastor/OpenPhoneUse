@@ -1,6 +1,5 @@
 package com.phoneuse.skydive
 
-import android.util.Log
 import com.phoneuse.app.ConversationStart
 import com.phoneuse.chat.Attachment
 import com.phoneuse.chat.ChatRepository
@@ -8,6 +7,7 @@ import com.phoneuse.chat.MessageRole
 import com.phoneuse.chat.ReplyExtras
 import com.phoneuse.chat.StepLog
 import com.phoneuse.i18n.tr
+import com.phoneuse.log.AppLog as Log
 import com.phoneuse.ui.chat.ChatRunner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

@@ -218,7 +218,7 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- Camera attachments: the camera app writes the shot through this provider. -->
+        <!-- Camera attachments: the camera app writes the shot through this provider. The app log is shared through it too. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.attachments"

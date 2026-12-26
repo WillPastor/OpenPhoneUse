@@ -4,6 +4,10 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ## [Unreleased]
 
+### New
+
+- **App log.** When something goes wrong, **Settings → Advanced → App log** shares, saves or copies what the app did in the last week: steps, times, voice input and errors. No computer needed. Messages, screen text and keys are left out, and nothing leaves the phone until you share it.
+
 ### Fixed
 
 - With Grok, Gemini or your own server, an answer stopped by a content filter was shown as complete, and a helper whose answer ran out of tokens before it began was reported as done. Both now end with the reason the model stopped.

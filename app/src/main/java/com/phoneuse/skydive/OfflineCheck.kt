@@ -1,8 +1,8 @@
 package com.phoneuse.skydive
 
 import android.content.Context
-import android.util.Log
 import com.phoneuse.i18n.tr
+import com.phoneuse.log.AppLog as Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull

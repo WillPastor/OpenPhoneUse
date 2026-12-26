@@ -11,12 +11,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.util.Log
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
 import com.phoneuse.cards.LatLng
 import com.phoneuse.cards.isPhotoUri
 import com.phoneuse.files.ImageDownscaler
+import com.phoneuse.log.AppLog as Log
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.time.Instant

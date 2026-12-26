@@ -12,11 +12,11 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
-import android.util.Log
 import com.phoneuse.R
 import com.phoneuse.app.ChatCard
 import com.phoneuse.auth.PlanConfig
 import com.phoneuse.i18n.tr
+import com.phoneuse.log.AppLog as Log
 import com.phoneuse.ui.LaunchTargets
 import com.phoneuse.ui.LaunchToken
 import com.phoneuse.ui.MainActivity

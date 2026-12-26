@@ -4,12 +4,12 @@ import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 import android.widget.Toast
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.Source
 import com.phoneuse.chat.MessageRole
 import com.phoneuse.i18n.tr
+import com.phoneuse.log.AppLog as Log
 import com.phoneuse.ui.LaunchToken
 import com.phoneuse.ui.chat.copyToClipboard
 import kotlinx.coroutines.CoroutineScope

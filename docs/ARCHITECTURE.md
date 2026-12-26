@@ -322,6 +322,9 @@ opens a place (`Taps` in `notify/NotifyRoutes`), through a signed intent (`Launc
   - saves to calendars and albums go through card buttons;
   - new memories are stored only as guesses.
 - **Secrets.** `security/SecretBox` encrypts tokens with an Android Keystore key.
+- **The app log.** `log/AppLog` keeps the app's log lines for a week in its private storage, so a problem can be looked
+  into without a computer. Keys, sign-ins and one-time codes are taken out before a line is written. Only debug builds
+  log arguments, screen text and what was said. Nothing is sent: the user shares the file from the settings.
 
 ## Compared with other ways to automate Android
 
